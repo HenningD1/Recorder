@@ -36,7 +36,7 @@
   .strip{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:grid;gap:8px}
   .strip.off{opacity:.72}
   .s-head{display:grid;grid-template-columns:auto minmax(0,11rem) minmax(0,1fr) auto;gap:8px;align-items:center}
-  .s-ctl{display:grid;grid-template-columns:5.4rem minmax(0,1fr) 4.8rem minmax(0,1fr) 5.4rem;gap:10px;align-items:center;font-size:13px;color:var(--muted)}
+  .s-ctl{display:grid;grid-template-columns:5.4rem minmax(0,1fr) 4.8rem minmax(0,1fr) 5.4rem 6.6rem;gap:10px;align-items:center;font-size:13px;color:var(--muted)}
   .num{text-align:right;font-variant-numeric:tabular-nums;color:var(--fg);white-space:nowrap}
   .badge{font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;background:var(--plane);white-space:nowrap}
   input[type=text],select{width:100%;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);font:inherit;font-size:14px}
@@ -52,6 +52,15 @@
   .chip{padding:4px 11px;border-radius:999px;font-size:13px}
   .chip[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
   .chip.dim{opacity:.5}
+  .sends{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:6px 18px}
+  .sends:empty{display:none}
+  .send{display:grid;grid-template-columns:minmax(0,8rem) minmax(0,1fr) 4.4rem;gap:8px;align-items:center;font-size:13px;color:var(--muted)}
+  .send span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg)}
+  .strip.gated .s-ctl .meter i{opacity:.35}
+  .recmix{display:grid;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+  .recmix .rrow{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+  .recmix .rrow>label{font-size:14px;font-weight:600;display:flex;gap:6px;align-items:center;min-width:12rem}
+  .s-head .tools select{width:auto;font-size:13px;padding:5px 6px}
 
   button{font:inherit;font-size:14px;padding:7px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
   button:hover{border-color:var(--muted)}
@@ -113,6 +122,7 @@
     .s-head select{grid-column:1/-1;order:5}
     .s-ctl{grid-template-columns:4.8rem minmax(0,1fr) 4.8rem}
     .s-ctl .meter{grid-column:1/3}
+    .send{grid-template-columns:minmax(0,6rem) minmax(0,1fr) 4.2rem}
     .file{grid-template-columns:minmax(0,1fr) auto}
     .file audio{grid-column:1/-1;order:5}
   }
@@ -150,7 +160,6 @@
         <div class="list" id="inputs"></div>
         <div class="tools" style="margin-top:12px">
           <button id="btnAddIn">+ Eingang</button>
-          <button id="btnDelIn">− Letzten Eingang entfernen</button>
           <span class="meta">Für Programme wie Musik, Chat oder Systemton: deren Ausgabe auf ein virtuelles Kabel stellen und das Kabel hier als Eingang wählen.</span>
         </div>
       </section>
@@ -171,10 +180,14 @@
           <button id="btnRec"><span class="dot"></span><span class="lbl">Aufnahme</span></button>
           <div><div id="timer">0:00.0</div><div class="meta" id="saved">bereit</div></div>
           <div class="opts">
-            <label><input type="checkbox" id="optMix" checked> Gemeinsame Spur (Mix)</label>
-            <label><input type="checkbox" id="optSplit" checked> Getrennte Spuren</label>
             <label>Format <select id="optBits"><option value="24">WAV 24 bit</option><option value="16">WAV 16 bit</option></select></label>
           </div>
+        </div>
+        <div class="recmix">
+          <div class="rrow"><label><input type="checkbox" id="optMix"> Gemeinsame Spur (Mix)</label><div class="routes" id="recMixChips"></div></div>
+          <div class="sends" id="recMixSends"></div>
+          <div class="rrow"><label><input type="checkbox" id="optSplit"> Getrennte Spuren</label><div class="routes" id="recSplitChips"></div></div>
+          <div class="sends" id="recSplitSends"></div>
         </div>
         <p class="hint" id="recHint"></p>
       </section>
@@ -273,7 +286,7 @@
 
 <script>
 'use strict';
-const APP_VERSION = '2.1', APP_DATE = '29.11.2026';
+const APP_VERSION = '2.3', APP_DATE = '29.11.2026';
 const MAX_IN = 8, MAX_OUT = 8;
 
 /* ================= Helfer ================= */
@@ -316,6 +329,17 @@ function confirmBtn(label, fn, cls = 'sm') {
 }
 
 const RAW = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+const HAS_NS = !!(navigator.mediaDevices && navigator.mediaDevices.getSupportedConstraints && navigator.mediaDevices.getSupportedConstraints().noiseSuppression);
+/* Störgeräuschfilter: Hochpass gegen Rumpeln + adaptives Noise-Gate (senkt Pausen um "range" dB) */
+const NR = {
+  off: null,
+  light: { hp: 80, margin: 6, range: -12, txt: 'Leicht' },
+  mid: { hp: 90, margin: 8, range: -24, txt: 'Mittel' },
+  strong: { hp: 100, margin: 10, range: -45, txt: 'Stark' },
+  sys: { hp: 80, txt: 'Browser-Sprachfilter' }
+};
+const NR_TXT = { off: 'Filter: aus', light: 'Filter: leicht', mid: 'Filter: mittel', strong: 'Filter: stark', sys: 'Filter: Browser' };
+let WURL = null;
 const SINK_CTX = typeof AudioContext !== 'undefined' && 'setSinkId' in AudioContext.prototype;
 const SINK_EL = typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype;
 const MODE = SINK_CTX ? 'eigener AudioContext je Ausgang (niedrige Latenz)' : SINK_EL ? 'Audio-Elemente mit setSinkId (Safari/Firefox, etwas mehr Latenz)' : 'nur Standard-Ausgabe (Browser kann keine Ausgabegeräte wählen)';
@@ -400,6 +424,42 @@ class RecProc extends AudioWorkletProcessor {
   }
 }
 registerProcessor('rec-proc', RecProc);
+
+class GateProc extends AudioWorkletProcessor {
+  constructor(o) {
+    super();
+    const p = (o && o.processorOptions) || {};
+    this.margin = p.margin ?? 8; this.range = p.range ?? -24; this.report = !!p.report;
+    this.env = -100; this.floor = -60; this.g = 1; this.hold = 0; this.cnt = 0; this.open = true;
+  }
+  process(inputs, outputs) {
+    const inp = inputs[0], out = outputs[0];
+    if (!inp || !inp.length || !out.length) return true;
+    const n = inp[0].length, T = n / sampleRate;
+    let sum = 0;
+    for (const ch of inp) for (let i = 0; i < n; i++) sum += ch[i] * ch[i];
+    const db = 10 * Math.log10(sum / (n * inp.length) + 1e-12);
+    // Hüllkurve: schnell hoch, langsam runter
+    this.env = db > this.env ? db : this.env + (db - this.env) * Math.min(1, T / 0.08);
+    // Grundrauschen: folgt schnell nach unten, steigt nur langsam (1 dB/s)
+    if (this.env < this.floor) this.floor += (this.env - this.floor) * Math.min(1, T / 0.05); else this.floor += 1 * T;
+    const open = this.env > this.floor + this.margin;
+    if (open) this.hold = 0.25; else this.hold -= T;
+    this.open = open || this.hold > 0;
+    const target = this.open ? 1 : Math.pow(10, this.range / 20);
+    const a = 1 - Math.exp(-1 / ((target > this.g ? 0.004 : 0.09) * sampleRate));
+    let g = this.g;
+    for (let c = 0; c < out.length; c++) {
+      const ic = inp[Math.min(c, inp.length - 1)], oc = out[c];
+      g = this.g;
+      for (let i = 0; i < n; i++) { g += (target - g) * a; oc[i] = ic[i] * g; }
+    }
+    this.g = g;
+    if (this.report && (this.cnt += n) > sampleRate * 0.15) { this.cnt = 0; this.port.postMessage({ open: this.open, gr: 20 * Math.log10(this.g + 1e-9) }); }
+    return true;
+  }
+}
+registerProcessor('gate-proc', GateProc);
 `;
 
 /* ================= Meter ================= */
@@ -423,36 +483,110 @@ function meterUI() {
 }
 
 /* ================= Eingänge ================= */
-function makeInput(i) {
+const CH_TXT = { auto: 'Kanal: Auto', left: 'Nur links', right: 'Nur rechts', mix: 'Mono-Mix (L+R)', stereo: 'Stereo' };
+const MODE_TXT = { left: 'linker Kanal → mono auf beide Seiten', right: 'rechter Kanal → mono auf beide Seiten', mix: 'L+R gemischt → mono', stereo: 'stereo' };
+
+function saveInputs() { store.set('ins', inputs.map(s => ({ name: s.name, deviceId: s.deviceId, gainDb: s.gainDb, ch: s.ch, nr: s.nr }))); }
+
+function makeInput(i, cfg = {}) {
   const s = {
-    idx: i, key: 'e' + (i + 1), name: store.get('inName' + i, 'Mikro ' + (i + 1)),
-    deviceId: store.get('in' + i, null), gainDb: store.get('ing' + i, 0),
-    stream: null, src: null, gain: null, analyser: null, label: '', msg: '', level: 0, clipUntil: 0, lastClipLog: 0, ui: {}
+    idx: i, key: 'e' + (i + 1), name: cfg.name || ('Mikro ' + (i + 1)),
+    deviceId: cfg.deviceId === undefined ? null : cfg.deviceId, gainDb: cfg.gainDb ?? 0, ch: cfg.ch || 'auto',
+    nr: (cfg.nr === 'sys' && !HAS_NS) ? 'off' : (cfg.nr || 'off'), gateOpen: true, leveling: false,
+    eff: '', curMode: '', det: { l: 0, r: 0, both: 0 },
+    stream: null, src: null, split: null, aL: null, aR: null, shapeLinks: [], gain: null, analyser: null,
+    label: '', msg: '', level: 0, clipUntil: 0, lastClipLog: 0, ui: {}
   };
+  const badge = h('span', { class: 'badge' }, 'E' + (i + 1));
   const name = h('input', { type: 'text', value: s.name, 'aria-label': 'Name', onchange: () => {
-    s.name = name.value.trim() || ('Mikro ' + (i + 1)); name.value = s.name; store.set('inName' + i, s.name);
-    outputs.forEach(updateOutputUI); log('info', `E${i + 1} umbenannt in „${s.name}“`);
+    s.name = name.value.trim() || ('Mikro ' + (s.idx + 1)); name.value = s.name; saveInputs();
+    outputs.forEach(updateOutputUI); renderRecAssign(); log('info', `E${s.idx + 1} umbenannt in „${s.name}“`);
   }});
   const sel = h('select', { 'aria-label': 'Eingabegerät', onchange: () => {
-    s.deviceId = sel.value; store.set('in' + i, s.deviceId);
+    s.deviceId = sel.value; saveInputs();
     queue(async () => { await openInput(s); await rebuildGraph(); });
   }});
+  const chSel = h('select', { 'aria-label': 'Kanal', title: 'Welcher Kanal des Geräts genutzt wird', onchange: () => {
+    s.ch = chSel.value; s.eff = ''; s.det = { l: 0, r: 0, both: 0 }; saveInputs();
+    log('info', `E${s.idx + 1} „${s.name}“: Kanal ${CH_TXT[s.ch]}`);
+    setChannelMode(s);
+  }}, ...Object.entries(CH_TXT).map(([v, t]) => h('option', { value: v }, t)));
+  chSel.value = s.ch;
+  const nrSel = h('select', { 'aria-label': 'Störgeräuschfilter', title: 'Störgeräuschfilter', onchange: () => {
+    const was = s.nr; s.nr = nrSel.value; saveInputs();
+    log('info', `E${s.idx + 1} „${s.name}“: ${NR_TXT[s.nr]}`);
+    if (was === 'sys' || s.nr === 'sys') queue(async () => { await openInput(s); await rebuildGraph(); });  // Browser-Filter braucht neuen Stream
+    else setChannelMode(s);
+  }}, ...Object.entries(NR_TXT).filter(([v]) => v !== 'sys' || HAS_NS).map(([v, t]) => h('option', { value: v }, t)));
+  nrSel.value = s.nr;
+  const del = h('button', { class: 'sm', title: 'Eingang entfernen', onclick: () => removeInput(s) }, '×');
   const gainVal = h('span', { class: 'num' }, fmtDb(s.gainDb));
   const gain = h('input', { type: 'range', min: -24, max: 36, step: 0.5, value: s.gainDb, 'aria-label': 'Pegel', oninput: () => {
-    s.gainDb = +gain.value; gainVal.textContent = fmtDb(s.gainDb); store.set('ing' + i, s.gainDb);
-    const lin = dbToLin(s.gainDb);
-    if (s.gain) s.gain.gain.setTargetAtTime(lin, ctx.currentTime, 0.01);
-    for (const o of outputs) { const g = o.inGains[i]; if (g) g.gain.setTargetAtTime(lin, g.context.currentTime, 0.01); }
+    s.gainDb = +gain.value; gainVal.textContent = fmtDb(s.gainDb); saveInputs();
+    if (s.gain) s.gain.gain.setTargetAtTime(dbToLin(s.gainDb), ctx.currentTime, 0.01);
+    outputs.forEach(o => updateSend(o, s.idx));
   }});
+  const lvl = h('button', { class: 'sm', title: '5 Sekunden normal sprechen – der Pegel wird automatisch eingestellt', onclick: () => autoLevel(s) }, 'Einpegeln');
   const m = meterUI();
   const meta = h('div', { class: 'meta' });
   const el = h('div', { class: 'strip' },
-    h('div', { class: 's-head' }, h('span', { class: 'badge' }, 'E' + (i + 1)), name, sel),
-    h('div', { class: 's-ctl' }, h('span', {}, 'Pegel'), gain, gainVal, m.meterEl, m.db),
+    h('div', { class: 's-head' }, badge, name, sel, h('div', { class: 'tools' }, chSel, nrSel, del)),
+    h('div', { class: 's-ctl' }, h('span', {}, 'Pegel'), gain, gainVal, m.meterEl, m.db, lvl),
     meta);
-  s.ui = { el, sel, name, meta, ...m };
+  s.ui = { el, badge, sel, name, chSel, nrSel, del, gain, gainVal, lvl, meta, ...m };
   $('#inputs').append(el);
   inputs.push(s);
+  return s;
+}
+
+function renumberInputs() {
+  inputs.forEach((s, k) => { s.idx = k; s.key = 'e' + (k + 1); s.ui.badge.textContent = 'E' + (k + 1); s.ui.del.hidden = inputs.length <= 1; });
+  $('#btnAddIn').disabled = inputs.length >= MAX_IN;
+}
+
+/* Kanalformung: wählt aus einem (evtl. zweikanaligen) Gerät den passenden Kanal */
+function shape(c, src, mode, dest, links) {
+  if (mode === 'left' || mode === 'right') {
+    const sp = c.createChannelSplitter(2);
+    src.connect(sp); sp.connect(dest, mode === 'left' ? 0 : 1); links.push(sp);
+  } else if (mode === 'mix') {
+    const mg = c.createGain(); mg.channelCount = 1; mg.channelCountMode = 'explicit'; mg.channelInterpretation = 'speakers';
+    src.connect(mg); mg.connect(dest); links.push(mg);
+  } else src.connect(dest);
+}
+/* Komplette Eingangskette: Kanalwahl → Hochpass → Noise-Gate → Ziel */
+function inputChain(c, src, s, dest, links, report) {
+  let entry = dest;
+  const f = NR[s.nr];
+  if (f) {
+    let last = dest;
+    if (f.margin != null) {
+      const gate = new AudioWorkletNode(c, 'gate-proc', { processorOptions: { margin: f.margin, range: f.range, report: !!report } });
+      if (report) gate.port.onmessage = e => { s.gateOpen = e.data.open; };
+      gate.connect(dest); links.push(gate); last = gate;
+    }
+    const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = f.hp; hp.Q.value = 0.707;
+    hp.connect(last); links.push(hp); entry = hp;
+  }
+  s.gateOpen = true;
+  shape(c, src, s.curMode || 'stereo', entry, links);
+}
+const needsGate = s => !!(NR[s.nr] && NR[s.nr].margin != null);
+
+function applyChannel(s) {
+  if (!s.src) return;
+  try { s.src.disconnect(); } catch {}
+  for (const n of s.shapeLinks) try { n.disconnect(); } catch {}
+  s.shapeLinks = [];
+  s.src.connect(s.split);
+  s.curMode = s.ch === 'auto' ? (s.eff || 'stereo') : s.ch;
+  inputChain(ctx, s.src, s, s.gain, s.shapeLinks, true);
+  updateInputMeta(s);
+}
+function setChannelMode(s) {
+  applyChannel(s);
+  // Im Chrome-Modus haben die Ausgänge eigene Quellen – betroffene Ausgänge neu aufbauen
+  if (SINK_CTX) outputs.filter(o => o.on && o.routes[s.idx]).forEach(o => queue(() => rebuildOutput(o)));
 }
 
 function fillInputSelect(s) {
@@ -464,9 +598,9 @@ function fillInputSelect(s) {
 }
 
 function closeInput(s) {
-  for (const n of [s.src, s.gain]) if (n) try { n.disconnect(); } catch {}
+  for (const n of [s.src, s.split, s.gain, ...s.shapeLinks]) if (n) try { n.disconnect(); } catch {}
   if (s.stream) s.stream.getTracks().forEach(t => t.stop());
-  s.stream = s.src = s.gain = s.analyser = null; s.level = 0;
+  s.stream = s.src = s.split = s.aL = s.aR = s.gain = s.analyser = null; s.shapeLinks = []; s.level = 0; s.curMode = '';
 }
 
 async function openInput(s) {
@@ -475,7 +609,7 @@ async function openInput(s) {
   s.msg = '';
   if (s.deviceId) {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: s.deviceId }, ...RAW } });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: s.deviceId }, ...RAW, noiseSuppression: s.nr === 'sys' } });
       const tr = stream.getAudioTracks()[0];
       s.stream = stream;
       s.label = tr.label || (devices.inputs.find(d => d.deviceId === s.deviceId) || {}).label || '';
@@ -483,11 +617,18 @@ async function openInput(s) {
       tr.addEventListener('mute', () => { s.msg = 'Vom System stummgeschaltet – evtl. erlaubt der Browser nur ein Mikro gleichzeitig.'; updateInputMeta(s); log('warn', `E${s.idx + 1} „${s.name}“ stummgeschaltet (${s.label})`); });
       tr.addEventListener('unmute', () => { s.msg = ''; updateInputMeta(s); log('info', `E${s.idx + 1} wieder aktiv`); });
       s.src = ctx.createMediaStreamSource(stream);
+      s.split = ctx.createChannelSplitter(2);
+      s.aL = ctx.createAnalyser(); s.aL.fftSize = 1024;
+      s.aR = ctx.createAnalyser(); s.aR.fftSize = 1024;
+      s.split.connect(s.aL, 0); s.split.connect(s.aR, 1);
       s.gain = ctx.createGain(); s.gain.gain.value = dbToLin(s.gainDb);
       s.analyser = ctx.createAnalyser(); s.analyser.fftSize = 1024;
-      s.src.connect(s.gain); s.gain.connect(s.analyser);
+      s.gain.connect(s.analyser);
+      s.det = { l: 0, r: 0, both: 0 };
+      applyChannel(s);
       const st = tr.getSettings ? tr.getSettings() : {};
-      log('ok', `E${s.idx + 1} „${s.name}“ geöffnet: ${s.label}${st.sampleRate ? ' · ' + st.sampleRate / 1000 + ' kHz' : ''}${st.channelCount ? ' · ' + st.channelCount + ' Kanal/Kanäle' : ''}`);
+      log('ok', `E${s.idx + 1} „${s.name}“ geöffnet: ${s.label}${st.sampleRate ? ' · ' + st.sampleRate / 1000 + ' kHz' : ''}${st.channelCount ? ' · ' + st.channelCount + ' Kanal/Kanäle' : ''} · ${CH_TXT[s.ch]}`);
+      if (st.sampleRate && st.sampleRate < 44100) log('warn', `E${s.idx + 1} „${s.name}“: ${s.label} läuft nur mit ${st.sampleRate / 1000} kHz – Höhen über ${st.sampleRate / 2000} kHz fehlen. In „Audio-MIDI-Setup“ auf 48 kHz stellen.`);
     } catch (e) {
       closeInput(s);
       s.msg = 'Fehler: ' + (e.message || e.name);
@@ -506,11 +647,14 @@ function updateInputMeta(s) {
   const tr = s.stream.getAudioTracks()[0];
   const st = tr && tr.getSettings ? tr.getSettings() : {};
   const parts = [];
-  if (st.channelCount) parts.push(st.channelCount === 1 ? 'mono' : st.channelCount + ' Kanäle → mono');
+  if (st.channelCount) parts.push(st.channelCount === 1 ? 'Gerät mono' : 'Gerät ' + st.channelCount + ' Kanäle');
+  if (s.curMode) parts.push(MODE_TXT[s.curMode] + (s.ch === 'auto' ? (s.eff ? ' (automatisch erkannt)' : ' (Auto, prüft Signal …)') : ''));
   if (st.sampleRate) parts.push('Gerät ' + (st.sampleRate / 1000) + ' kHz');
   if (st.latency) parts.push('Eingangslatenz ≈ ' + Math.round(st.latency * 1000) + ' ms');
+  if (NR[s.nr]) parts.push('Filter ' + NR[s.nr].txt + (NR[s.nr].margin != null ? ` (Hochpass ${NR[s.nr].hp} Hz, Pausen −${-NR[s.nr].range} dB)` : ` (Hochpass ${NR[s.nr].hp} Hz)`));
   if (VIRT.test(s.label)) parts.push('virtuelles Kabel');
   m.textContent = parts.join(' · ') || 'aktiv';
+  if (st.sampleRate && st.sampleRate < 44100) { m.append(h('br')); m.append(h('span', { class: 'warn' }, `⚠ Nur ${st.sampleRate / 1000} kHz – Höhen fehlen. In „Audio-MIDI-Setup“ für ${s.label} 48 kHz einstellen.`)); }
 }
 
 /* ================= Ausgänge ================= */
@@ -518,7 +662,8 @@ function makeOutput(cfg = {}) {
   const i = outputs.length;
   const o = {
     name: cfg.name || ('Ausgang ' + (i + 1)), deviceId: cfg.deviceId || '', volDb: cfg.volDb ?? 0,
-    routes: Array.from({ length: MAX_IN }, (_, k) => cfg.routes ? !!cfg.routes[k] : k < 3), on: false,
+    routes: Array.from({ length: MAX_IN }, (_, k) => cfg.routes ? !!cfg.routes[k] : k < 3),
+    sendDb: Array.from({ length: MAX_IN }, (_, k) => (cfg.sendDb && cfg.sendDb[k] != null) ? cfg.sendDb[k] : 0), on: false,
     octx: null, outGain: null, limiter: null, analyser: null, el: null, dest: null,
     links: [], taps: [], inGains: [], latMs: null, err: '', level: 0, clipUntil: 0, ui: {}
   };
@@ -548,12 +693,13 @@ function makeOutput(cfg = {}) {
   }});
   const m = meterUI();
   const routes = h('div', { class: 'routes' });
+  const sends = h('div', { class: 'sends' });
   const meta = h('div', { class: 'meta' });
   const el = h('div', { class: 'strip' },
     h('div', { class: 's-head' }, badge, name, sel, h('div', { class: 'tools' }, pick, onBtn, del)),
-    h('div', { class: 's-ctl' }, h('span', {}, 'Lautstärke'), vol, volVal, m.meterEl, m.db),
-    routes, meta);
-  o.ui = { el, badge, name, sel, pick, onBtn, vol, volVal, routes, chips: [], meta, ...m };
+    h('div', { class: 's-ctl' }, h('span', {}, 'Gesamt'), vol, volVal, m.meterEl, m.db),
+    routes, sends, meta);
+  o.ui = { el, badge, name, sel, pick, onBtn, vol, volVal, routes, sends, chips: [], meta, ...m };
   $('#outputs').append(el);
   outputs.push(o);
   renderChips(o);
@@ -563,22 +709,41 @@ function makeOutput(cfg = {}) {
   return o;
 }
 
-/* Zuweisung der Eingänge zu einem Ausgang (ein Knopf pro vorhandenem Eingang) */
-function renderChips(o) {
-  const r = o.ui.routes;
-  r.replaceChildren(h('span', {}, 'Quellen:'));
-  o.ui.chips = inputs.map((s, k) => {
-    const c = h('button', { class: 'chip', 'aria-pressed': String(!!o.routes[k]), onclick: () => {
-      o.routes[k] = !o.routes[k]; c.setAttribute('aria-pressed', String(o.routes[k])); saveOutputs();
-      log('info', `A${outputs.indexOf(o) + 1} „${o.name}“: E${k + 1} „${inputs[k].name}“ ${o.routes[k] ? 'zugewiesen' : 'entfernt'}`);
-      if (o.on) queue(() => rebuildOutput(o)); else updateOutputUI(o);
-    }}, 'E' + (k + 1));
-    r.append(c);
+/* Zuweisung + Einzelpegel der Eingänge (für Ausgänge und Aufnahme gleich aufgebaut) */
+function renderAssign(chipBox, sendBox, routes, dbs, onToggle, onLevel) {
+  chipBox.replaceChildren(h('span', {}, 'Quellen:'));
+  sendBox.replaceChildren();
+  const chips = inputs.map((s, k) => {
+    const c = h('button', { class: 'chip' + (s.stream ? '' : ' dim'), 'aria-pressed': String(!!routes[k]), onclick: () => onToggle(k) }, `E${k + 1} · ${s.name}`);
+    chipBox.append(c);
+    if (routes[k]) {
+      const val = h('span', { class: 'num' }, fmtVol(dbs[k]));
+      const r = h('input', { type: 'range', min: -40, max: 24, step: 0.5, value: dbs[k], 'aria-label': 'Pegel von E' + (k + 1), oninput: () => {
+        dbs[k] = +r.value; val.textContent = fmtVol(dbs[k]); onLevel(k);
+      }});
+      sendBox.append(h('div', { class: 'send' }, h('span', { title: s.name }, `E${k + 1} · ${s.name}`), r, val));
+    }
     return c;
   });
+  return chips;
 }
+function renderChips(o) {
+  o.ui.chips = renderAssign(o.ui.routes, o.ui.sends, o.routes, o.sendDb, k => {
+    o.routes[k] = !o.routes[k]; saveOutputs();
+    log('info', `A${outputs.indexOf(o) + 1} „${o.name}“: E${k + 1} „${inputs[k].name}“ ${o.routes[k] ? 'zugewiesen' : 'entfernt'}`);
+    renderChips(o);
+    if (o.on) queue(() => rebuildOutput(o)); else updateOutputUI(o);
+  }, k => { saveOutputs(); updateSend(o, k); });
+}
+/* Wert des Knotens, der Eingang k in Ausgang o einspeist */
+function sendValue(o, k) {
+  const s = inputs[k]; if (!s) return 0;
+  // Chrome-Modus: eigener Kontext je Ausgang → Eingangspegel + Einzelpegel in einem Knoten
+  return SINK_CTX ? dbToLin(s.gainDb) * volLin(o.sendDb[k]) : volLin(o.sendDb[k]);
+}
+function updateSend(o, k) { const g = o.inGains[k]; if (g) g.gain.setTargetAtTime(sendValue(o, k), g.context.currentTime, 0.01); }
 
-function saveOutputs() { store.set('outs', outputs.map(o => ({ name: o.name, deviceId: o.deviceId, volDb: o.volDb, routes: o.routes }))); }
+function saveOutputs() { store.set('outs', outputs.map(o => ({ name: o.name, deviceId: o.deviceId, volDb: o.volDb, routes: o.routes, sendDb: o.sendDb }))); }
 
 async function removeOutput(o) {
   await queue(() => teardownOutput(o));
@@ -621,11 +786,7 @@ function updateOutputUI(o) {
   ui.onBtn.classList.toggle('on', o.on);
   ui.onBtn.textContent = o.on ? 'An' : 'Aus';
   ui.el.classList.toggle('off', !o.on);
-  ui.chips.forEach((c, k) => {
-    const s = inputs[k];
-    c.textContent = `E${k + 1}${s ? ' · ' + s.name : ''}`;
-    c.classList.toggle('dim', !(s && s.stream));
-  });
+  renderChips(o);
   const m = ui.meta; m.replaceChildren();
   if (o.err) { m.append(h('span', { class: 'err' }, o.err)); return; }
   const parts = [o.on ? (o.latMs != null ? 'Ausgangslatenz ≈ ' + Math.round(o.latMs) + ' ms' + (SINK_CTX ? '' : ' + Puffer') : 'an') : 'aus'];
@@ -650,6 +811,8 @@ async function teardownOutput(o) {
 function makeChain(c, o) {
   // Summe → Lautstärke → Limiter → Ziel (+ Meter-Abgriff)
   o.outGain = c.createGain(); o.outGain.gain.value = volLin(o.volDb);
+  // Ausgang immer stereo: Mono-Quellen werden auf links UND rechts verteilt
+  o.outGain.channelCount = 2; o.outGain.channelCountMode = 'explicit'; o.outGain.channelInterpretation = 'speakers';
   o.limiter = c.createDynamicsCompressor();
   o.limiter.threshold.value = -1; o.limiter.knee.value = 0; o.limiter.ratio.value = SET.limiter ? 20 : 1;
   o.limiter.attack.value = 0.002; o.limiter.release.value = 0.12;
@@ -670,22 +833,23 @@ async function buildOutput(o) {
         octx.onstatechange = () => { if (octx.state !== 'running' && octx.state !== 'closed') log('warn', `A${outputs.indexOf(o) + 1}: Audio-Kontext ${octx.state}`); };
         makeChain(octx, o);
         o.limiter.connect(octx.destination);
+        if (srcs.some(s => s && needsGate(s))) await octx.audioWorklet.addModule(WURL);
         srcs.forEach((s, k) => {
           if (!s) return;
           const src = octx.createMediaStreamSource(s.stream);
-          const g = octx.createGain(); g.gain.value = dbToLin(s.gainDb);
-          src.connect(g); g.connect(o.outGain);
+          const g = octx.createGain(); g.gain.value = sendValue(o, k);
+          inputChain(octx, src, s, g, o.links, false); g.connect(o.outGain);
           o.inGains[k] = g; o.links.push(src, g);
         });
         await octx.resume();
         o.latMs = ((octx.baseLatency || 0) + (octx.outputLatency || 0)) * 1000;
       } else {
         makeChain(ctx, o);
-        srcs.forEach(s => {
+        srcs.forEach((s, k) => {
           if (!s) return;
-          const rg = ctx.createGain();
+          const rg = ctx.createGain(); rg.gain.value = sendValue(o, k);
           s.gain.connect(rg); rg.connect(o.outGain);
-          o.links.push(rg); o.taps.push([s.gain, rg]);
+          o.inGains[k] = rg; o.links.push(rg); o.taps.push([s.gain, rg]);
         });
         if (SINK_EL) {
           o.dest = ctx.createMediaStreamDestination();
@@ -731,6 +895,7 @@ async function rebuildGraph() {
 function updateStatus() {
   if (!ctx) return;
   const n = inputs.filter(s => s.stream).length, m = outputs.filter(o => o.on).length;
+  renderRecAssign();
   $('#status').textContent = recording ? 'Aufnahme läuft' : `${n} Eingang/Eingänge · ${m} Ausgang/Ausgänge an · ${ctx.sampleRate / 1000} kHz`;
   updateRecHint();
 }
@@ -759,7 +924,7 @@ function applyStreamPreset() {
   const [e1, e2] = inputs, [a1, a2] = outputs;
   const setName = (obj, n) => { obj.name = n; obj.ui.name.value = n; };
   setName(e1, 'Ich'); setName(e2, 'Stream');
-  inputs.forEach((s, k) => store.set('inName' + k, s.name));
+  saveInputs();
   setName(a1, 'Kopfhörer'); setName(a2, 'An Stream (Mikrofon)');
   a1.routes = Array.from({ length: MAX_IN }, (_, k) => k === 1);
   a2.routes = Array.from({ length: MAX_IN }, (_, k) => k === 0);
@@ -768,7 +933,7 @@ function applyStreamPreset() {
   const virtIn = devices.inputs.filter(d => VIRT.test(d.label));
   const virtOut = devices.outputs.filter(d => VIRT.test(d.label) && d.deviceId !== 'default');
   let changedIn = false;
-  if (!e2.deviceId && virtIn[0]) { e2.deviceId = virtIn[0].deviceId; store.set('in1', e2.deviceId); fillInputSelect(e2); changedIn = true; }
+  if (!e2.deviceId && virtIn[0]) { e2.deviceId = virtIn[0].deviceId; saveInputs(); fillInputSelect(e2); changedIn = true; }
   const e2Label = (devices.inputs.find(d => d.deviceId === e2.deviceId) || {}).label || '';
   if (!a2.deviceId) {
     const cand = virtOut.find(d => !sameDev(d.label, e2Label));
@@ -838,20 +1003,42 @@ function wavHeader(dataLen, sr, bits) {
 }
 
 /* ================= Aufnahme ================= */
+const REC = (() => {
+  const d = store.get('recCfg', {}) || {};
+  const arr = (a, def) => Array.from({ length: MAX_IN }, (_, k) => (a && a[k] != null) ? a[k] : def);
+  return { wantMix: d.wantMix ?? true, wantSplit: d.wantSplit ?? true, mix: arr(d.mix, true), split: arr(d.split, true), mixDb: arr(d.mixDb, 0), splitDb: arr(d.splitDb, 0) };
+})();
+function saveRec() { store.set('recCfg', REC); }
+function renderRecAssign() {
+  $('#optMix').checked = REC.wantMix; $('#optSplit').checked = REC.wantSplit;
+  const mk = (which, chipBox, sendBox) => renderAssign(chipBox, sendBox, REC[which], REC[which + 'Db'], k => {
+    if (recording) { toast('Während der Aufnahme lässt sich nur der Pegel ändern'); return; }
+    REC[which][k] = !REC[which][k]; saveRec(); renderRecAssign(); updateRecHint();
+  }, () => saveRec());
+  mk('mix', $('#recMixChips'), $('#recMixSends'));
+  mk('split', $('#recSplitChips'), $('#recSplitSends'));
+  $('#recMixChips').style.opacity = $('#recMixSends').style.opacity = REC.wantMix ? '' : '.45';
+  $('#recSplitChips').style.opacity = $('#recSplitSends').style.opacity = REC.wantSplit ? '' : '.45';
+}
+/* Spurplan: welche Eingänge in welche Datei; Pegel werden während der Aufnahme live gelesen */
 function planTracks(active) {
-  const wantMix = $('#optMix').checked, wantSplit = $('#optSplit').checked;
-  if (active.length === 1) return [{ key: active[0].key, title: active[0].name, src: [0] }];
   const t = [];
-  if (wantMix || !wantSplit) t.push({ key: 'mix', title: 'Mix', src: active.map((_, k) => k) });
-  if (wantSplit) active.forEach((s, k) => t.push({ key: s.key, title: s.name, src: [k] }));
+  const mix = active.map((s, k) => ({ s, k })).filter(x => REC.mix[x.s.idx]);
+  if (REC.wantMix && mix.length) t.push({ key: 'mix', title: 'Mix', kind: 'mix', src: mix.map(x => x.k), ids: mix.map(x => x.s.idx) });
+  if (REC.wantSplit) active.forEach((s, k) => { if (REC.split[s.idx]) t.push({ key: s.key, title: s.name, kind: 'split', src: [k], ids: [s.idx] }); });
+  // Mix aus nur einer Quelle, die ohnehin als Einzelspur entsteht, wäre doppelt
+  if (t.length > 1 && t[0].kind === 'mix' && t[0].src.length === 1 && REC.mixDb[t[0].ids[0]] === REC.splitDb[t[0].ids[0]] && t.some(x => x.kind === 'split' && x.src[0] === t[0].src[0])) t.shift();
+  t.forEach(x => { x.lastG = x.ids.map(() => null); });
   return t;
 }
 function updateRecHint() {
   if (!ctx || recording) return;
   const active = inputs.filter(s => s.stream);
-  const bits = +$('#optBits').value, tr = planTracks(active.length ? active : [inputs[0]]);
+  const bits = +$('#optBits').value, tr = planTracks(active);
   const mbMin = tr.length * ctx.sampleRate * (bits / 8) * 60 / 1e6;
-  $('#recHint').textContent = `Es entstehen ${tr.length} Datei(en): ${tr.map(t => t.title).join(', ')} · ${ctx.sampleRate / 1000} kHz / ${bits} bit mono · ca. ${mbMin.toFixed(0)} MB pro Minute im Browser-Speicher. Gesichert wird laufend, etwa einmal pro Sekunde.`;
+  $('#recHint').textContent = tr.length
+    ? `Es entstehen ${tr.length} Datei(en): ${tr.map(t => t.kind === 'mix' ? 'Mix (' + t.ids.map(i => 'E' + (i + 1)).join('+') + ')' : t.title).join(', ')} · ${ctx.sampleRate / 1000} kHz / ${bits} bit mono · ca. ${mbMin.toFixed(0)} MB pro Minute im Browser-Speicher. Gesichert wird laufend, etwa einmal pro Sekunde. Die Einzelpegel lassen sich auch während der Aufnahme ändern.`
+    : 'Keine Spur ausgewählt – bei „Gemeinsame Spur“ oder „Getrennte Spuren“ mindestens einen aktiven Eingang zuweisen.';
 }
 const newPend = tracks => ({ frames: 0, parts: Object.fromEntries(tracks.map(t => [t.key, []])) });
 
@@ -859,8 +1046,9 @@ async function startRec() {
   const active = inputs.filter(s => s.stream);
   if (!active.length) { toast('Kein Eingang aktiv'); return; }
   const bits = +$('#optBits').value, sr = ctx.sampleRate, tracks = planTracks(active), id = Date.now();
+  if (!tracks.length) { toast('Keine Aufnahmespur ausgewählt'); return; }
   const meta = { id, started: id, ended: null, sr, bits, state: 'recording', frames: 0,
-    tracks: tracks.map(t => ({ key: t.key, title: t.title })), clipped: {},
+    tracks: tracks.map(t => ({ key: t.key, title: t.key === 'mix' ? 'Mix (' + t.ids.map(i => inputs[i].name).join(' + ') + ')' : t.title })), clipped: {},
     inputs: active.map(s => ({ key: s.key, name: s.name, device: s.label })) };
   rec = { id, meta, tracks, bits, sr, seq: 0, frames: 0, savedFrames: 0, pend: newPend(tracks), writing: Promise.resolve(), ramOnly: !db };
   takes.unshift(meta);
@@ -870,6 +1058,7 @@ async function startRec() {
   inputs.forEach(s => s.ui.sel.disabled = true);
   $('#btnRec').classList.add('active'); $('#btnRec .lbl').textContent = 'Stopp';
   $('#optMix').disabled = $('#optSplit').disabled = $('#optBits').disabled = true;
+  inputs.forEach(s => s.ui.del.disabled = true); $('#btnAddIn').disabled = true;
   $('#btnPreset').disabled = true;
   if (navigator.locks && navigator.locks.request) navigator.locks.request('tonrec-rec-' + id, () => new Promise(res => { rec.unlock = res; })).catch(() => {});
   hbTimer = setInterval(() => store.set('hb', { id, t: Date.now() }), 2000);
@@ -892,9 +1081,14 @@ function onRecMessage(e) {
   if (d.chunk && rec && recording) {
     const n = d.chunk[0].length, p = rec.pend;
     for (const t of rec.tracks) {
-      let f;
-      if (t.src.length === 1) f = d.chunk[t.src[0]] || new Float32Array(n);
-      else { f = new Float32Array(n); for (const k of t.src) { const c = d.chunk[k]; if (c) for (let i = 0; i < n; i++) f[i] += c[i]; } }
+      // Einzelpegel live aus den Aufnahme-Einstellungen; Änderungen werden über den Block gerampt (kein Knacken)
+      const f = new Float32Array(n), dbs = t.kind === 'mix' ? REC.mixDb : REC.splitDb;
+      t.src.forEach((k, j) => {
+        const c = d.chunk[k]; if (!c) return;
+        const g1 = volLin(dbs[t.ids[j]]), g0 = t.lastG[j] == null ? g1 : t.lastG[j]; t.lastG[j] = g1;
+        const dg = (g1 - g0) / n;
+        for (let i = 0; i < n; i++) f[i] += c[i] * (g0 + dg * i);
+      });
       if (!rec.meta.clipped[t.key]) {
         for (let i = 0; i < n; i++) if (f[i] >= 0.9999 || f[i] <= -0.9999) {
           rec.meta.clipped[t.key] = true;
@@ -950,6 +1144,7 @@ async function finishRec() {
   inputs.forEach(s => s.ui.sel.disabled = false);
   const b = $('#btnRec'); b.disabled = false; b.classList.remove('active'); $('#btnRec .lbl').textContent = 'Aufnahme';
   $('#optMix').disabled = $('#optSplit').disabled = $('#optBits').disabled = false;
+  inputs.forEach(s => s.ui.del.disabled = false); renumberInputs();
   $('#btnPreset').disabled = false;
   const m = r.meta;
   log('ok', `Aufnahme beendet · ${fmtDur(m.frames / m.sr)} · ${m.tracks.length} Spur(en)${r.ramOnly ? ' · teilweise nur im Arbeitsspeicher' : ' · vollständig im Browser gesichert'}`);
@@ -1058,11 +1253,67 @@ async function renderStatus() {
   $('#statTab').innerHTML = rows.map(r => `<tr><th>${r[0]}</th><td>${r[1]}</td></tr>`).join('');
 }
 
+/* ================= Einpegeln ================= */
+const lbuf = new Float32Array(1024);
+async function autoLevel(s) {
+  if (!s.analyser) { toast('Eingang erst aktivieren'); return; }
+  if (s.leveling) return;
+  s.leveling = true;
+  const btn = s.ui.lvl, dur = 5000, t0 = performance.now(), raw = [];
+  btn.disabled = true;
+  log('info', `E${s.idx + 1} „${s.name}“: Einpegeln gestartet – 5 s normal sprechen`);
+  await new Promise(res => {
+    const step = () => {
+      const left = dur - (performance.now() - t0);
+      if (left <= 0) return res();
+      btn.textContent = 'Sprich … ' + Math.ceil(left / 1000);
+      s.analyser.getFloatTimeDomainData(lbuf);
+      let p = 0; for (let i = 0; i < lbuf.length; i++) { const a = Math.abs(lbuf[i]); if (a > p) p = a; }
+      raw.push(p / dbToLin(s.gainDb));   // Spitze vor dem Pegelregler
+      setTimeout(step, 50);
+    };
+    step();
+  });
+  s.leveling = false; btn.disabled = false; btn.textContent = 'Einpegeln';
+  raw.sort((a, b) => a - b);
+  const dB = x => 20 * Math.log10(x + 1e-9);
+  const p95 = raw[Math.floor(raw.length * 0.95)] || 0, max = raw[raw.length - 1] || 0;
+  if (dB(p95) < -66) { toast('Kein ausreichendes Signal erkannt'); log('warn', `E${s.idx + 1}: Einpegeln abgebrochen – kein Signal`); return; }
+  // Ziel: laute Passagen bei −12 dBFS, absolute Spitze höchstens −3 dBFS
+  let target = Math.min(-12 - dB(p95), -3 - dB(max));
+  target = Math.max(-24, Math.min(36, Math.round(target * 2) / 2));
+  s.ui.gain.value = target; s.ui.gain.dispatchEvent(new Event('input'));
+  const msg = `E${s.idx + 1} „${s.name}“ eingepegelt: Sprachspitzen ${dB(p95).toFixed(0)} dBFS → Pegel ${fmtDb(target)}`;
+  log('ok', msg); toast(msg);
+  if (max >= 0.99) { log('warn', `E${s.idx + 1}: Das Gerät selbst übersteuert schon vor dem Recorder – Gain am Mikrofon/Interface oder in „Audio-MIDI-Setup“ senken`); toast('Das Mikrofon übersteuert schon am Gerät – dort leiser stellen'); }
+  if (target >= 36) log('warn', `E${s.idx + 1}: Signal sehr leise – Pegel am Anschlag. Näher ans Mikrofon oder Gerät-Gain erhöhen.`);
+}
+
+/* ================= Kanal-Automatik ================= */
+const cbuf = new Float32Array(1024);
+function peakOf(a) { a.getFloatTimeDomainData(cbuf); let m = 0; for (let i = 0; i < cbuf.length; i++) { const x = Math.abs(cbuf[i]); if (x > m) m = x; } return m; }
+function autoChannel(s) {
+  const pl = peakOf(s.aL), pr = peakOf(s.aR), d = s.det;
+  const sig = 0.004, quiet = 0.0004;
+  if (pl > sig && pr < quiet) d.l++; else if (pr > sig && pl < quiet) d.r++; else if (pl > sig && pr > sig) d.both++; else return;
+  // ~1 s eindeutiges Signal (bei 60 Bildern/s) reicht für eine Entscheidung
+  let want = null;
+  if (d.l > 60) want = 'left'; else if (d.r > 60) want = 'right'; else if (d.both > 60) want = 'stereo';
+  if (!want) return;
+  s.det = { l: 0, r: 0, both: 0 };
+  if (want === s.eff) return;
+  s.eff = want;
+  log('info', `E${s.idx + 1} „${s.name}“: ${want === 'stereo' ? 'Signal auf beiden Kanälen → stereo' : 'Signal nur auf dem ' + (want === 'left' ? 'linken' : 'rechten') + ' Kanal → wird mono auf beide Seiten verteilt'} (automatisch)`);
+  setChannelMode(s);
+}
+
 /* ================= Hauptschleife ================= */
 let lastStatus = 0;
 function loop() {
   const now = performance.now();
   for (const s of inputs) {
+    if (s.src && s.ch === 'auto') autoChannel(s);
+    s.ui.el.classList.toggle('gated', !!s.src && needsGate(s) && s.gateOpen === false);
     const peak = meter(s, s.analyser, now);
     if (peak >= 0.999 && Date.now() - s.lastClipLog > 10000) { s.lastClipLog = Date.now(); log('warn', `Eingang E${s.idx + 1} „${s.name}“ übersteuert – Pegel oder Gerät-Gain senken`); }
   }
@@ -1080,32 +1331,31 @@ function loop() {
 }
 
 /* ================= Eingänge hinzufügen/entfernen ================= */
-function updateInButtons() {
-  $('#btnAddIn').disabled = inputs.length >= MAX_IN;
-  $('#btnDelIn').disabled = inputs.length <= 1;
-}
 function addInput() {
   if (recording) { toast('Während der Aufnahme nicht möglich'); return; }
   if (inputs.length >= MAX_IN) return;
-  const k = inputs.length;
-  makeInput(k);
-  const s = inputs[k];
-  if (s.deviceId === null) s.deviceId = '';
+  const s = makeInput(inputs.length, { deviceId: '' });
   if (ctx) fillInputSelect(s);
   updateInputMeta(s);
+  renumberInputs(); saveInputs();
   outputs.forEach(o => { renderChips(o); updateOutputUI(o); });
-  store.set('inCount', inputs.length); updateInButtons();
-  log('info', `Eingang E${k + 1} hinzugefügt`);
-  if (s.deviceId && ctx) queue(async () => { await openInput(s); await rebuildGraph(); });
+  renderRecAssign();
+  log('info', `Eingang E${s.idx + 1} hinzugefügt`);
 }
-function removeInput() {
+function removeInput(s) {
   if (recording) { toast('Während der Aufnahme nicht möglich'); return; }
   if (inputs.length <= 1) return;
-  const s = inputs.pop();
+  const j = inputs.indexOf(s); if (j < 0) return;
+  log('info', `Eingang E${j + 1} „${s.name}“ entfernt`);
+  inputs.splice(j, 1);
   s.ui.el.remove();
+  // Zuweisungen der Ausgänge mitverschieben, damit jeder Ausgang dieselben Quellen behält
+  outputs.forEach(o => { o.routes.splice(j, 1); o.routes.push(false); o.sendDb.splice(j, 1); o.sendDb.push(0); });
+  for (const a of ['mix', 'split']) { REC[a].splice(j, 1); REC[a].push(true); }
+  for (const a of ['mixDb', 'splitDb']) { REC[a].splice(j, 1); REC[a].push(0); }
+  saveRec(); renderRecAssign();
+  renumberInputs(); saveInputs(); saveOutputs();
   outputs.forEach(o => { renderChips(o); updateOutputUI(o); });
-  store.set('inCount', inputs.length); updateInButtons();
-  log('info', `Eingang E${s.idx + 1} „${s.name}“ entfernt`);
   queue(async () => { closeInput(s); if (ctx) await rebuildGraph(); });
 }
 
@@ -1205,12 +1455,15 @@ document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () =>
 /* ================= Initialisierung ================= */
 $('#verTag').textContent = 'v' + APP_VERSION;
 {
-  const n = Math.min(MAX_IN, Math.max(1, store.get('inCount', 3)));
-  for (let i = 0; i < n; i++) makeInput(i);
+  let cfgs = store.get('ins', null);
+  if (!Array.isArray(cfgs) || !cfgs.length) {   // Übernahme der Einstellungen aus v2.0/2.1
+    const n = Math.min(MAX_IN, Math.max(1, store.get('inCount', 3)));
+    cfgs = Array.from({ length: n }, (_, i) => ({ name: store.get('inName' + i, undefined), deviceId: store.get('in' + i, null), gainDb: store.get('ing' + i, 0) }));
+  }
+  cfgs.slice(0, MAX_IN).forEach((cfg, i) => makeInput(i, cfg));
 }
-updateInButtons();
+renumberInputs();
 $('#btnAddIn').onclick = addInput;
-$('#btnDelIn').onclick = removeInput;
 {
   const saved = store.get('outs', null);
   (saved && saved.length ? saved : [{}, {}]).slice(0, MAX_OUT).forEach(cfg => makeOutput(cfg));
@@ -1218,7 +1471,10 @@ $('#btnDelIn').onclick = removeInput;
 $('#btnAddOut').onclick = () => { if (outputs.length < MAX_OUT) { makeOutput(); saveOutputs(); } };
 $('#btnPreset').onclick = applyStreamPreset;
 $('#btnRec').onclick = () => recording ? stopRec() : startRec();
-['#optMix', '#optSplit', '#optBits'].forEach(s => $(s).addEventListener('change', updateRecHint));
+$('#optMix').addEventListener('change', e => { REC.wantMix = e.target.checked; saveRec(); renderRecAssign(); updateRecHint(); });
+$('#optSplit').addEventListener('change', e => { REC.wantSplit = e.target.checked; saveRec(); renderRecAssign(); updateRecHint(); });
+$('#optBits').addEventListener('change', updateRecHint);
+renderRecAssign();
 $('#modeHint').textContent = 'Modus: ' + MODE;
 $('#logFilter').addEventListener('change', renderLog);
 $('#bStatRef').addEventListener('click', () => { renderStatus(); renderLog(); });
@@ -1271,6 +1527,7 @@ $('#btnStart').onclick = async () => {
       if (ctx.state === 'suspended' || ctx.state === 'interrupted') ctx.resume().catch(() => {});
     };
     const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
+    WURL = url;
     await ctx.audioWorklet.addModule(url);
     recSink = ctx.createGain(); recSink.gain.value = 0; recSink.connect(ctx.destination);
     if (SINK_CTX) { try { await ctx.setSinkId({ type: 'none' }); } catch {} }
@@ -1289,6 +1546,7 @@ $('#btnStart').onclick = async () => {
       if (!devices.inputs.some(d => d.deviceId === s.deviceId)) s.deviceId = '';
       fillInputSelect(s);
     });
+    saveInputs();
     await queue(async () => { for (const s of inputs) await openInput(s); await rebuildGraph(); });
     await ctx.resume();
 
