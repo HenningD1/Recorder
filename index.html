@@ -102,6 +102,10 @@
   #startCard p{color:var(--muted)}
   #toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,20px);opacity:0;transition:.2s;background:var(--fg);color:var(--bg);padding:9px 16px;border-radius:10px;font-size:14px;pointer-events:none;z-index:50;max-width:90vw}
   #toast.on{opacity:1;transform:translate(-50%,0)}
+  .chk{display:flex;gap:8px;align-items:center;margin:12px 0 0;font-size:14px}
+  .row2{display:flex;gap:8px;align-items:center;margin-top:12px;font-size:14px;flex-wrap:wrap}
+  .row2 select{width:auto}
+  table.dev th{width:auto}
   [hidden]{display:none!important}
 
   @media (max-width:720px){
@@ -126,6 +130,7 @@
     <button class="tab" role="tab" data-tab="rec" aria-selected="true">Recorder</button>
     <button class="tab" role="tab" data-tab="takes" aria-selected="false">Aufnahmen <span id="takeCnt"></span></button>
     <button class="tab" role="tab" data-tab="status" aria-selected="false">Status &amp; Log</button>
+    <button class="tab" role="tab" data-tab="settings" aria-selected="false">Einstellungen</button>
   </nav>
 </header>
 
@@ -141,12 +146,17 @@
 
     <div id="app" class="view" hidden>
       <section class="card">
-        <h2>Eingänge <span class="sub">bis zu 3 gleichzeitig · Pegel wirkt auf Aufnahme und Monitoring</span></h2>
+        <h2>Eingänge <span class="sub">bis zu 8 gleichzeitig · Pegel wirkt auf Aufnahme und alle Ausgänge</span></h2>
         <div class="list" id="inputs"></div>
+        <div class="tools" style="margin-top:12px">
+          <button id="btnAddIn">+ Eingang</button>
+          <button id="btnDelIn">− Letzten Eingang entfernen</button>
+          <span class="meta">Für Programme wie Musik, Chat oder Systemton: deren Ausgabe auf ein virtuelles Kabel stellen und das Kabel hier als Eingang wählen.</span>
+        </div>
       </section>
 
       <section class="card">
-        <h2>Ausgänge <span class="sub">Lautstärke wirkt nur auf den Ausgang · Limiter verhindert Übersteuern</span></h2>
+        <h2>Ausgänge <span class="sub">jeder Ausgang ist ein eigener Mix aus den zugewiesenen Eingängen · auf ein virtuelles Kabel gelegt, erscheint er in anderen Programmen als Mikrofon</span></h2>
         <div class="list" id="outputs"></div>
         <div class="tools" style="margin-top:12px">
           <button id="btnAddOut">+ Ausgang</button>
@@ -194,6 +204,51 @@
     </section>
   </div>
 
+  <!-- ============ Einstellungen ============ -->
+  <div class="view" id="vSettings" hidden>
+    <section class="card">
+      <h2>Version &amp; Aktualisierung</h2>
+      <p class="meta" id="verInfo" style="margin:0"></p>
+      <div class="tools" style="margin-top:12px">
+        <button class="primary" id="btnUpd">Nach neuer Version suchen</button>
+        <button id="btnUpdNow" class="on" hidden>Neue Version jetzt laden</button>
+      </div>
+      <p class="meta" id="updMsg"></p>
+      <label class="chk"><input type="checkbox" id="setAutoUpd"> Beim Öffnen automatisch nach einer neuen Version suchen</label>
+      <p class="hint">Die App wird von GitHub Pages geladen. Nach einer Änderung im Repo kann es bis zu 10 Minuten dauern, bis die neue Version abrufbar ist. Während einer Aufnahme wird nicht neu geladen. Deine Aufnahmen und Einstellungen bleiben beim Update erhalten.</p>
+    </section>
+
+    <section class="card">
+      <h2>Audiogeräte <span class="sub">virtuelle Geräte sind markiert</span></h2>
+      <div id="devList"></div>
+      <details style="margin-top:12px">
+        <summary>Eigene virtuelle Ein- und Ausgänge anlegen (wie bei RØDE Connect)</summary>
+        <p>Ein Browser kann selbst keine Audiogeräte erzeugen. Dafür braucht macOS einen Audiotreiber im Ordner <code>/Library/Audio/Plug-Ins/HAL</code>, so wie RØDE Connect seinen eigenen Treiber mitbringt. Die Installation braucht einmal das Admin-Passwort. Danach erscheinen die Geräte automatisch hier und in allen Programmen.</p>
+        <ul>
+          <li><b>Loopback</b> (Rogue Amoeba, kostenpflichtig): Neue Geräte jederzeit per „+“ anlegen und frei benennen, z. B. „Musik“, „Chat“, „System“. Das kommt RØDE Connect am nächsten.</li>
+          <li><b>BlackHole</b> (kostenlos): Es gibt die festen Varianten 2ch, 16ch und 64ch, jede als eigenes Gerät. Eigene Namen und weitere Geräte gibt es nur, wenn man den Treiber selbst kompiliert. Das ist also eine einmalige, feste Einrichtung.</li>
+          <li><b>VB-Cable</b>: ein Kabel; zusätzliche Kabel (A+B) gibt es als Spendenversion.</li>
+        </ul>
+        <p class="meta">Jedes virtuelle Gerät hat zwei Seiten: Was ein Programm auf das Gerät <i>ausgibt</i>, kann ein anderes als <i>Mikrofon</i> aufnehmen. Im Recorder heißt das: Als <b>Eingang</b> gewählt, holt das Gerät den Ton eines Programms herein. Als <b>Ausgang</b> gewählt, liefert es den eingestellten Mix an ein Programm. Pro Richtung und Programm brauchst du ein eigenes Gerät.</p>
+      </details>
+    </section>
+
+    <section class="card">
+      <h2>Audio</h2>
+      <label class="chk" style="margin-top:0"><input type="checkbox" id="setLimiter"> Limiter auf allen Ausgängen (begrenzt bei −1 dBFS)</label>
+      <label class="row2">Latenz-Modus
+        <select id="setLatency"><option value="interactive">Niedrig – für Monitoring</option><option value="balanced">Ausgewogen</option><option value="playback">Stabil – größere Puffer</option></select>
+      </label>
+      <p class="hint">Der Latenz-Modus gilt ab dem nächsten Start des Audio-Systems, also nach dem Neuladen der Seite. Bei Knacksern oder Aussetzern „Stabil“ wählen.</p>
+    </section>
+
+    <section class="card">
+      <h2>Zurücksetzen</h2>
+      <div class="tools" id="resetTools"></div>
+      <p class="hint">„Einstellungen zurücksetzen“ löscht Gerätezuordnung, Namen und Routing, aber keine Aufnahmen und kein Protokoll. „Alle Aufnahmen löschen“ entfernt alle Aufnahmen endgültig aus dem Browser-Speicher.</p>
+    </section>
+  </div>
+
   <!-- ============ Status ============ -->
   <div class="view" id="vStatus" hidden>
     <section class="card">
@@ -218,8 +273,8 @@
 
 <script>
 'use strict';
-const APP_VERSION = '2.0', APP_DATE = '29.11.2026';
-const MAX_IN = 3, MAX_OUT = 3;
+const APP_VERSION = '2.1', APP_DATE = '29.11.2026';
+const MAX_IN = 8, MAX_OUT = 8;
 
 /* ================= Helfer ================= */
 const $ = s => document.querySelector(s);
@@ -264,9 +319,16 @@ const RAW = { echoCancellation: false, noiseSuppression: false, autoGainControl:
 const SINK_CTX = typeof AudioContext !== 'undefined' && 'setSinkId' in AudioContext.prototype;
 const SINK_EL = typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype;
 const MODE = SINK_CTX ? 'eigener AudioContext je Ausgang (niedrige Latenz)' : SINK_EL ? 'Audio-Elemente mit setSinkId (Safari/Firefox, etwas mehr Latenz)' : 'nur Standard-Ausgabe (Browser kann keine Ausgabegeräte wählen)';
-const VIRT = /blackhole|vb-?cable|vb-audio|loopback|soundflower|virtual|aggregat|ladiocast|zoomaudio|teams audio/i;
+const VIRT = /blackhole|vb-?cable|vb-audio|loopback|soundflower|virtual|aggregat|ladiocast|zoomaudio|teams audio|r[øo]de ?connect|r[øo]decaster/i;
 const baseName = s => (s || '').toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9äöü]+/g, '');
 const sameDev = (a, b) => { const x = baseName(a), y = baseName(b); return x.length > 3 && y.length > 3 && (x === y || x.includes(y) || y.includes(x)); };
+
+/* ================= Einstellungen ================= */
+const SET = {
+  autoUpd: store.get('set.autoUpd', true),
+  limiter: store.get('set.limiter', true),
+  latency: store.get('set.latency', 'interactive')
+};
 
 /* ================= Ablaufprotokoll ================= */
 const LOGKEY = 'tonrec.log';
@@ -456,7 +518,7 @@ function makeOutput(cfg = {}) {
   const i = outputs.length;
   const o = {
     name: cfg.name || ('Ausgang ' + (i + 1)), deviceId: cfg.deviceId || '', volDb: cfg.volDb ?? 0,
-    routes: cfg.routes || [true, true, true], on: false,
+    routes: Array.from({ length: MAX_IN }, (_, k) => cfg.routes ? !!cfg.routes[k] : k < 3), on: false,
     octx: null, outGain: null, limiter: null, analyser: null, el: null, dest: null,
     links: [], taps: [], inGains: [], latMs: null, err: '', level: 0, clipUntil: 0, ui: {}
   };
@@ -485,27 +547,35 @@ function makeOutput(cfg = {}) {
     if (o.outGain) o.outGain.gain.setTargetAtTime(volLin(o.volDb), o.outGain.context.currentTime, 0.01);
   }});
   const m = meterUI();
-  const chips = [];
-  const routes = h('div', { class: 'routes' }, h('span', {}, 'Quellen:'));
-  for (let k = 0; k < MAX_IN; k++) {
-    const c = h('button', { class: 'chip', 'aria-pressed': String(!!o.routes[k]), onclick: () => {
-      o.routes[k] = !o.routes[k]; c.setAttribute('aria-pressed', String(o.routes[k])); saveOutputs();
-      if (o.on) queue(() => rebuildOutput(o)); else updateOutputUI(o);
-    }}, 'E' + (k + 1));
-    chips.push(c); routes.append(c);
-  }
+  const routes = h('div', { class: 'routes' });
   const meta = h('div', { class: 'meta' });
   const el = h('div', { class: 'strip' },
     h('div', { class: 's-head' }, badge, name, sel, h('div', { class: 'tools' }, pick, onBtn, del)),
     h('div', { class: 's-ctl' }, h('span', {}, 'Lautstärke'), vol, volVal, m.meterEl, m.db),
     routes, meta);
-  o.ui = { el, badge, name, sel, pick, onBtn, vol, volVal, chips, meta, ...m };
+  o.ui = { el, badge, name, sel, pick, onBtn, vol, volVal, routes, chips: [], meta, ...m };
   $('#outputs').append(el);
   outputs.push(o);
+  renderChips(o);
   fillOutputSelect(o);
   updateOutputUI(o);
   $('#btnAddOut').disabled = outputs.length >= MAX_OUT;
   return o;
+}
+
+/* Zuweisung der Eingänge zu einem Ausgang (ein Knopf pro vorhandenem Eingang) */
+function renderChips(o) {
+  const r = o.ui.routes;
+  r.replaceChildren(h('span', {}, 'Quellen:'));
+  o.ui.chips = inputs.map((s, k) => {
+    const c = h('button', { class: 'chip', 'aria-pressed': String(!!o.routes[k]), onclick: () => {
+      o.routes[k] = !o.routes[k]; c.setAttribute('aria-pressed', String(o.routes[k])); saveOutputs();
+      log('info', `A${outputs.indexOf(o) + 1} „${o.name}“: E${k + 1} „${inputs[k].name}“ ${o.routes[k] ? 'zugewiesen' : 'entfernt'}`);
+      if (o.on) queue(() => rebuildOutput(o)); else updateOutputUI(o);
+    }}, 'E' + (k + 1));
+    r.append(c);
+    return c;
+  });
 }
 
 function saveOutputs() { store.set('outs', outputs.map(o => ({ name: o.name, deviceId: o.deviceId, volDb: o.volDb, routes: o.routes }))); }
@@ -581,7 +651,7 @@ function makeChain(c, o) {
   // Summe → Lautstärke → Limiter → Ziel (+ Meter-Abgriff)
   o.outGain = c.createGain(); o.outGain.gain.value = volLin(o.volDb);
   o.limiter = c.createDynamicsCompressor();
-  o.limiter.threshold.value = -1; o.limiter.knee.value = 0; o.limiter.ratio.value = 20;
+  o.limiter.threshold.value = -1; o.limiter.knee.value = 0; o.limiter.ratio.value = SET.limiter ? 20 : 1;
   o.limiter.attack.value = 0.002; o.limiter.release.value = 0.12;
   o.analyser = c.createAnalyser(); o.analyser.fftSize = 1024;
   o.outGain.connect(o.limiter); o.limiter.connect(o.analyser);
@@ -594,8 +664,8 @@ async function buildOutput(o) {
     try {
       if (SINK_CTX) {
         let octx;
-        try { octx = new AudioContext({ latencyHint: 'interactive', sinkId: o.deviceId || '' }); }
-        catch { octx = new AudioContext({ latencyHint: 'interactive' }); if (o.deviceId) await octx.setSinkId(o.deviceId); }
+        try { octx = new AudioContext({ latencyHint: SET.latency, sinkId: o.deviceId || '' }); }
+        catch { octx = new AudioContext({ latencyHint: SET.latency }); if (o.deviceId) await octx.setSinkId(o.deviceId); }
         o.octx = octx;
         octx.onstatechange = () => { if (octx.state !== 'running' && octx.state !== 'closed') log('warn', `A${outputs.indexOf(o) + 1}: Audio-Kontext ${octx.state}`); };
         makeChain(octx, o);
@@ -684,14 +754,15 @@ async function refreshDevices(logChanges = false) {
 /* ================= Stream-Preset ================= */
 function applyStreamPreset() {
   if (recording) { toast('Während der Aufnahme nicht möglich'); return; }
+  while (inputs.length < 2) addInput();
   while (outputs.length < 2) makeOutput();
   const [e1, e2] = inputs, [a1, a2] = outputs;
   const setName = (obj, n) => { obj.name = n; obj.ui.name.value = n; };
   setName(e1, 'Ich'); setName(e2, 'Stream');
   inputs.forEach((s, k) => store.set('inName' + k, s.name));
   setName(a1, 'Kopfhörer'); setName(a2, 'An Stream (Mikrofon)');
-  a1.routes = [false, true, false]; a2.routes = [true, false, false];
-  outputs.slice(2).forEach(o => { o.routes = [true, true, false]; });
+  a1.routes = Array.from({ length: MAX_IN }, (_, k) => k === 1);
+  a2.routes = Array.from({ length: MAX_IN }, (_, k) => k === 0);
   outputs.forEach(o => o.ui.chips.forEach((c, k) => c.setAttribute('aria-pressed', String(!!o.routes[k]))));
 
   const virtIn = devices.inputs.filter(d => VIRT.test(d.label));
@@ -1008,11 +1079,124 @@ function loop() {
   requestAnimationFrame(loop);
 }
 
+/* ================= Eingänge hinzufügen/entfernen ================= */
+function updateInButtons() {
+  $('#btnAddIn').disabled = inputs.length >= MAX_IN;
+  $('#btnDelIn').disabled = inputs.length <= 1;
+}
+function addInput() {
+  if (recording) { toast('Während der Aufnahme nicht möglich'); return; }
+  if (inputs.length >= MAX_IN) return;
+  const k = inputs.length;
+  makeInput(k);
+  const s = inputs[k];
+  if (s.deviceId === null) s.deviceId = '';
+  if (ctx) fillInputSelect(s);
+  updateInputMeta(s);
+  outputs.forEach(o => { renderChips(o); updateOutputUI(o); });
+  store.set('inCount', inputs.length); updateInButtons();
+  log('info', `Eingang E${k + 1} hinzugefügt`);
+  if (s.deviceId && ctx) queue(async () => { await openInput(s); await rebuildGraph(); });
+}
+function removeInput() {
+  if (recording) { toast('Während der Aufnahme nicht möglich'); return; }
+  if (inputs.length <= 1) return;
+  const s = inputs.pop();
+  s.ui.el.remove();
+  outputs.forEach(o => { renderChips(o); updateOutputUI(o); });
+  store.set('inCount', inputs.length); updateInButtons();
+  log('info', `Eingang E${s.idx + 1} „${s.name}“ entfernt`);
+  queue(async () => { closeInput(s); if (ctx) await rebuildGraph(); });
+}
+
+/* ================= Einstellungen & Update ================= */
+const verNum = v => String(v).split('.').map(n => parseInt(n, 10) || 0);
+function isNewer(a, b) {
+  const x = verNum(a), y = verNum(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  return false;
+}
+async function checkUpdate(manual) {
+  const msg = $('#updMsg'), btn = $('#btnUpd');
+  if (location.protocol === 'file:') { msg.textContent = 'Die Datei ist lokal geöffnet – Updates gibt es nur über die GitHub-Pages-Adresse.'; return; }
+  btn.disabled = true; msg.textContent = 'Suche nach neuer Version …';
+  try {
+    // no-cache: Browser fragt beim Server nach und aktualisiert seinen Cache
+    const r = await fetch(location.pathname, { cache: 'no-cache' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const txt = await r.text();
+    const v = (txt.match(/APP_VERSION\s*=\s*'([^']+)'/) || [])[1];
+    const d = (txt.match(/APP_DATE\s*=\s*'([^']+)'/) || [])[1] || '';
+    if (!v) throw new Error('Versionsnummer in der geladenen Seite nicht gefunden');
+    if (isNewer(v, APP_VERSION)) {
+      msg.textContent = `Neue Version v${v}${d ? ' vom ' + d : ''} verfügbar (aktuell geladen: v${APP_VERSION}).`;
+      $('#btnUpdNow').hidden = false;
+      log('info', `Update verfügbar: v${v}${d ? ' (' + d + ')' : ''}`);
+      if (!manual) toast(`Neue Version v${v} verfügbar – unter „Einstellungen“ laden`);
+    } else {
+      msg.textContent = `Du hast die neueste Version (v${APP_VERSION}) · geprüft um ${new Date().toLocaleTimeString('de-DE')}`;
+      $('#btnUpdNow').hidden = true;
+      if (manual) log('info', 'Update-Prüfung: v' + APP_VERSION + ' ist aktuell');
+    }
+  } catch (e) {
+    msg.textContent = 'Prüfung fehlgeschlagen: ' + (e.message || e.name);
+    log('warn', 'Update-Prüfung fehlgeschlagen: ' + (e.message || e.name));
+  }
+  btn.disabled = false;
+}
+async function loadUpdate() {
+  if (recording) { toast('Bitte zuerst die Aufnahme beenden'); return; }
+  $('#btnUpdNow').disabled = true; $('#btnUpdNow').textContent = 'Lade …';
+  try { await fetch(location.pathname, { cache: 'reload' }); } catch {}
+  log('info', 'Neue Version wird geladen');
+  location.reload();
+}
+
+function renderSettings() {
+  $('#verInfo').textContent = `Geladen: v${APP_VERSION} vom ${APP_DATE} · Adresse: ${location.href.split('?')[0]}`;
+  $('#setAutoUpd').checked = SET.autoUpd;
+  $('#setLimiter').checked = SET.limiter;
+  $('#setLatency').value = SET.latency;
+  const box = $('#devList');
+  if (!ctx) { box.innerHTML = '<p class="meta" style="margin:0">Erst im Reiter „Recorder“ das Audio starten, dann erscheinen hier alle Geräte.</p>'; return; }
+  const rows = [];
+  for (const d of devices.inputs) rows.push([d.label || '(ohne Namen)', 'Eingang', VIRT.test(d.label), inputs.filter(s => s.deviceId === d.deviceId).map(s => `E${s.idx + 1} „${s.name}“`).join(', ')]);
+  for (const d of devices.outputs) if (d.deviceId !== 'default') rows.push([d.label || '(ohne Namen)', 'Ausgang', VIRT.test(d.label), outputs.filter(o => o.deviceId === d.deviceId).map(o => `A${outputs.indexOf(o) + 1} „${o.name}“`).join(', ')]);
+  const nv = rows.filter(r => r[2]).length;
+  box.innerHTML = `<p class="meta" style="margin:0 0 8px">${nv ? nv + ' virtuelle Geräteseite(n) erkannt.' : 'Keine virtuellen Geräte erkannt (Erkennung nach Namen: BlackHole, VB-Cable, Loopback, RØDE Connect …).'}</p>`
+    + `<table class="stat dev"><tr><th>Gerät</th><th>Seite</th><th>Virtuell</th><th>Im Recorder</th></tr>`
+    + rows.map(r => `<tr><td>${esc(r[0])}</td><td>${r[1]}</td><td>${r[2] ? '<span class="ok">ja</span>' : '–'}</td><td>${esc(r[3] || '–')}</td></tr>`).join('') + '</table>';
+}
+
+$('#btnUpd').onclick = () => checkUpdate(true);
+$('#btnUpdNow').onclick = loadUpdate;
+$('#setAutoUpd').onchange = e => { SET.autoUpd = e.target.checked; store.set('set.autoUpd', SET.autoUpd); log('info', 'Automatische Update-Suche ' + (SET.autoUpd ? 'an' : 'aus')); };
+$('#setLimiter').onchange = e => {
+  SET.limiter = e.target.checked; store.set('set.limiter', SET.limiter);
+  outputs.forEach(o => { if (o.limiter) o.limiter.ratio.value = SET.limiter ? 20 : 1; });
+  log('info', 'Limiter ' + (SET.limiter ? 'an' : 'aus'));
+};
+$('#setLatency').onchange = e => { SET.latency = e.target.value; store.set('set.latency', SET.latency); log('info', 'Latenz-Modus: ' + SET.latency + ' (ab nächstem Start)'); toast('Gilt nach dem Neuladen der Seite'); };
+$('#resetTools').append(
+  confirmBtn('Einstellungen zurücksetzen', () => {
+    if (recording) { toast('Während der Aufnahme nicht möglich'); return; }
+    try { Object.keys(localStorage).filter(k => k.startsWith('tonrec.') && k !== LOGKEY).forEach(k => localStorage.removeItem(k)); } catch {}
+    log('info', 'Einstellungen zurückgesetzt');
+    location.reload();
+  }, ''),
+  confirmBtn('Alle Aufnahmen löschen', async () => {
+    if (recording) { toast('Während der Aufnahme nicht möglich'); return; }
+    for (const m of [...takes]) await deleteTake(m.id);
+    log('warn', 'Alle Aufnahmen gelöscht'); toast('Alle Aufnahmen gelöscht');
+  }, ''));
+if (SET.autoUpd) setTimeout(() => checkUpdate(false), 3000);
+
 /* ================= Tabs ================= */
 function showTab(t) {
   curTab = t;
   document.querySelectorAll('.tab').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
-  $('#vRec').hidden = t !== 'rec'; $('#vTakes').hidden = t !== 'takes'; $('#vStatus').hidden = t !== 'status';
+  $('#vRec').hidden = t !== 'rec'; $('#vTakes').hidden = t !== 'takes'; $('#vStatus').hidden = t !== 'status'; $('#vSettings').hidden = t !== 'settings';
+  if (t === 'settings') renderSettings();
   if (t === 'status') { renderStatus(); renderLog(); }
   if (t === 'takes') renderTakes();
 }
@@ -1020,7 +1204,13 @@ document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () =>
 
 /* ================= Initialisierung ================= */
 $('#verTag').textContent = 'v' + APP_VERSION;
-for (let i = 0; i < MAX_IN; i++) makeInput(i);
+{
+  const n = Math.min(MAX_IN, Math.max(1, store.get('inCount', 3)));
+  for (let i = 0; i < n; i++) makeInput(i);
+}
+updateInButtons();
+$('#btnAddIn').onclick = addInput;
+$('#btnDelIn').onclick = removeInput;
 {
   const saved = store.get('outs', null);
   (saved && saved.length ? saved : [{}, {}]).slice(0, MAX_OUT).forEach(cfg => makeOutput(cfg));
@@ -1075,7 +1265,7 @@ $('#btnStart').onclick = async () => {
   }
   $('#btnStart').disabled = true;
   try {
-    ctx = new AudioContext({ latencyHint: 'interactive' });
+    ctx = new AudioContext({ latencyHint: SET.latency });
     ctx.onstatechange = () => {
       log(ctx.state === 'running' || (ctx.state === 'suspended' && !recording) ? 'info' : 'warn', 'Audio-System: ' + ctx.state);
       if (ctx.state === 'suspended' || ctx.state === 'interrupted') ctx.resume().catch(() => {});
