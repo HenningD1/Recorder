@@ -286,7 +286,7 @@
 
 <script>
 'use strict';
-const APP_VERSION = '2.3', APP_DATE = '29.11.2026';
+const APP_VERSION = '2.4', APP_DATE = '29.11.2026';
 const MAX_IN = 8, MAX_OUT = 8;
 
 /* ================= Helfer ================= */
@@ -493,7 +493,7 @@ function makeInput(i, cfg = {}) {
     idx: i, key: 'e' + (i + 1), name: cfg.name || ('Mikro ' + (i + 1)),
     deviceId: cfg.deviceId === undefined ? null : cfg.deviceId, gainDb: cfg.gainDb ?? 0, ch: cfg.ch || 'auto',
     nr: (cfg.nr === 'sys' && !HAS_NS) ? 'off' : (cfg.nr || 'off'), gateOpen: true, leveling: false,
-    eff: '', curMode: '', det: { l: 0, r: 0, both: 0 },
+    eff: '', curMode: '', det: { l: 0, r: 0, both: 0 }, hf: { n: 0, edges: 0, max: 0, verdict: '', logged: false },
     stream: null, src: null, split: null, aL: null, aR: null, shapeLinks: [], gain: null, analyser: null,
     label: '', msg: '', level: 0, clipUntil: 0, lastClipLog: 0, ui: {}
   };
@@ -625,10 +625,10 @@ async function openInput(s) {
       s.analyser = ctx.createAnalyser(); s.analyser.fftSize = 1024;
       s.gain.connect(s.analyser);
       s.det = { l: 0, r: 0, both: 0 };
+      s.hf = { n: 0, max: 0, verdict: '', logged: false };
       applyChannel(s);
       const st = tr.getSettings ? tr.getSettings() : {};
-      log('ok', `E${s.idx + 1} „${s.name}“ geöffnet: ${s.label}${st.sampleRate ? ' · ' + st.sampleRate / 1000 + ' kHz' : ''}${st.channelCount ? ' · ' + st.channelCount + ' Kanal/Kanäle' : ''} · ${CH_TXT[s.ch]}`);
-      if (st.sampleRate && st.sampleRate < 44100) log('warn', `E${s.idx + 1} „${s.name}“: ${s.label} läuft nur mit ${st.sampleRate / 1000} kHz – Höhen über ${st.sampleRate / 2000} kHz fehlen. In „Audio-MIDI-Setup“ auf 48 kHz stellen.`);
+      log('ok', `E${s.idx + 1} „${s.name}“ geöffnet: ${s.label}${st.sampleRate ? ' · Browser meldet ' + st.sampleRate / 1000 + ' kHz' : ''}${st.channelCount ? ' · ' + st.channelCount + ' Kanal/Kanäle' : ''} · ${CH_TXT[s.ch]}`);
     } catch (e) {
       closeInput(s);
       s.msg = 'Fehler: ' + (e.message || e.name);
@@ -649,12 +649,14 @@ function updateInputMeta(s) {
   const parts = [];
   if (st.channelCount) parts.push(st.channelCount === 1 ? 'Gerät mono' : 'Gerät ' + st.channelCount + ' Kanäle');
   if (s.curMode) parts.push(MODE_TXT[s.curMode] + (s.ch === 'auto' ? (s.eff ? ' (automatisch erkannt)' : ' (Auto, prüft Signal …)') : ''));
-  if (st.sampleRate) parts.push('Gerät ' + (st.sampleRate / 1000) + ' kHz');
   if (st.latency) parts.push('Eingangslatenz ≈ ' + Math.round(st.latency * 1000) + ' ms');
   if (NR[s.nr]) parts.push('Filter ' + NR[s.nr].txt + (NR[s.nr].margin != null ? ` (Hochpass ${NR[s.nr].hp} Hz, Pausen −${-NR[s.nr].range} dB)` : ` (Hochpass ${NR[s.nr].hp} Hz)`));
   if (VIRT.test(s.label)) parts.push('virtuelles Kabel');
+  const hf = s.hf;
+  if (hf.verdict === 'ok') parts.push('volle Bandbreite ✓');
+  else if (!hf.verdict) parts.push('Klangqualität wird gemessen …');
   m.textContent = parts.join(' · ') || 'aktiv';
-  if (st.sampleRate && st.sampleRate < 44100) { m.append(h('br')); m.append(h('span', { class: 'warn' }, `⚠ Nur ${st.sampleRate / 1000} kHz – Höhen fehlen. In „Audio-MIDI-Setup“ für ${s.label} 48 kHz einstellen.`)); }
+  if (hf.verdict === 'low') { m.append(h('br')); m.append(h('span', { class: 'warn' }, `⚠ Gemessen: Das Signal endet hart bei ≈ ${(hf.max / 1000).toFixed(1)} kHz – die Quelle liefert nur ${(hf.max / 500).toFixed(hf.max === 11025 ? 2 : 0)} kHz Abtastrate, Höhen fehlen. Ursache liegt beim zuspielenden Programm oder Gerät.`)); }
 }
 
 /* ================= Ausgänge ================= */
@@ -1289,6 +1291,49 @@ async function autoLevel(s) {
   if (target >= 36) log('warn', `E${s.idx + 1}: Signal sehr leise – Pegel am Anschlag. Näher ans Mikrofon oder Gerät-Gain erhöhen.`);
 }
 
+/* ================= Klangqualität messen =================
+   Statt der (unzuverlässigen) Abtastrate, die der Browser meldet, wird im Spektrum geprüft,
+   bis zu welcher Frequenz tatsächlich Signal ankommt. Ein 24-kHz-Kanal endet hart bei 12 kHz. */
+const fbuf = new Float32Array(512);
+const EDGES = [8000, 11025, 12000, 16000];          // Grenzfrequenzen von 16, 22,05, 24 und 32 kHz Abtastrate
+function bandDb(f0, f1, nyq) {
+  const a = Math.max(1, Math.round(f0 / nyq * fbuf.length)), b = Math.min(fbuf.length - 1, Math.round(f1 / nyq * fbuf.length));
+  let sum = 0, n = 0;
+  for (let i = a; i <= b; i++) { sum += isFinite(fbuf[i]) ? Math.max(fbuf[i], -200) : -200; n++; }
+  return n ? sum / n : -200;
+}
+function measureHF(s, now) {
+  if (now - (s.hfT || 0) < 250 || s.hf.verdict === 'ok') return;
+  s.hfT = now;
+  const nyq = ctx.sampleRate / 2;
+  let used = false, edge = 0;
+  for (const a of [s.aL, s.aR]) {
+    a.getFloatFrequencyData(fbuf);
+    if (bandDb(1000, 6000, nyq) < -95) continue;     // zu wenig Signal für eine Aussage
+    used = true;
+    let bestDrop = 35, bestE = 0;                    // stärkste harte Kante (> 35 dB auf 1 kHz) = Kanal mit niedriger Abtastrate
+    for (const E of EDGES) {
+      if (E + 1500 > nyq) continue;
+      const lo = bandDb(E - 1500, E - 300, nyq), hi = bandDb(E + 300, E + 1500, nyq);
+      if (lo > -105 && lo - hi > bestDrop) { bestDrop = lo - hi; bestE = E; }
+    }
+    if (bestE) edge = edge ? Math.min(edge, bestE) : bestE;
+  }
+  if (!used) return;
+  const hf = s.hf; hf.n++;
+  if (edge) { hf.edges = (hf.edges || 0) + 1; hf.max = edge; }
+  if (hf.n < 40) return;                              // ≈ 10 s Signal abwarten
+  const prev = hf.verdict;
+  hf.verdict = (hf.edges || 0) > hf.n * 0.5 ? 'low' : 'ok';
+  if (hf.verdict === 'ok') hf.max = nyq;
+  if (hf.verdict !== prev) {
+    updateInputMeta(s);
+    if (hf.verdict === 'low' && !hf.logged) { hf.logged = true; log('warn', `E${s.idx + 1} „${s.name}“ (${s.label}): Signal endet hart bei ≈ ${(hf.max / 1000).toFixed(1)} kHz – die Quelle läuft mit ${(hf.max / 500).toFixed(hf.max === 11025 ? 2 : 0)} kHz Abtastrate`); }
+    if (hf.verdict === 'ok') log('info', `E${s.idx + 1} „${s.name}“: volle Bandbreite gemessen`);
+  }
+  if (hf.verdict === 'low' && hf.n >= 160) { hf.n = 0; hf.edges = 0; }   // weiter beobachten, falls die Quelle wechselt
+}
+
 /* ================= Kanal-Automatik ================= */
 const cbuf = new Float32Array(1024);
 function peakOf(a) { a.getFloatTimeDomainData(cbuf); let m = 0; for (let i = 0; i < cbuf.length; i++) { const x = Math.abs(cbuf[i]); if (x > m) m = x; } return m; }
@@ -1313,6 +1358,7 @@ function loop() {
   const now = performance.now();
   for (const s of inputs) {
     if (s.src && s.ch === 'auto') autoChannel(s);
+    if (s.src) measureHF(s, now);
     s.ui.el.classList.toggle('gated', !!s.src && needsGate(s) && s.gateOpen === false);
     const peak = meter(s, s.analyser, now);
     if (peak >= 0.999 && Date.now() - s.lastClipLog > 10000) { s.lastClipLog = Date.now(); log('warn', `Eingang E${s.idx + 1} „${s.name}“ übersteuert – Pegel oder Gerät-Gain senken`); }
