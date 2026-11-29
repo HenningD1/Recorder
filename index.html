@@ -289,7 +289,7 @@
 
 <script>
 'use strict';
-const APP_VERSION = '2.5', APP_DATE = '29.11.2026';
+const APP_VERSION = '2.5.1', APP_DATE = '29.11.2026';
 const MAX_IN = 8, MAX_OUT = 8;
 
 /* ================= Helfer ================= */
@@ -378,7 +378,7 @@ const killNode = n => { try { if (n.__rnn) n.port.postMessage('free'); n.disconn
 const SINK_CTX = typeof AudioContext !== 'undefined' && 'setSinkId' in AudioContext.prototype;
 const SINK_EL = typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype;
 const MODE = SINK_CTX ? 'eigener AudioContext je Ausgang (niedrige Latenz)' : SINK_EL ? 'Audio-Elemente mit setSinkId (Safari/Firefox, etwas mehr Latenz)' : 'nur Standard-Ausgabe (Browser kann keine Ausgabegeräte wählen)';
-const VIRT = /blackhole|vb-?cable|vb-audio|loopback|soundflower|virtual|aggregat|ladiocast|zoomaudio|teams audio|r[øo]de ?connect|r[øo]decaster/i;
+const VIRT = /blackhole|vb-?cable|vb-audio|loopback|soundflower|virtual|aggregat|ladiocast|zoomaudio|teams audio|r[øo]de ?connect|r[øo]decaster|\bkabel\b/i;
 const baseName = s => (s || '').toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9äöü]+/g, '');
 const sameDev = (a, b) => { const x = baseName(a), y = baseName(b); return x.length > 3 && y.length > 3 && (x === y || x.includes(y) || y.includes(x)); };
 
@@ -1505,7 +1505,7 @@ function renderSettings() {
   for (const d of devices.inputs) rows.push([d.label || '(ohne Namen)', 'Eingang', VIRT.test(d.label), inputs.filter(s => s.deviceId === d.deviceId).map(s => `E${s.idx + 1} „${s.name}“`).join(', ')]);
   for (const d of devices.outputs) if (d.deviceId !== 'default') rows.push([d.label || '(ohne Namen)', 'Ausgang', VIRT.test(d.label), outputs.filter(o => o.deviceId === d.deviceId).map(o => `A${outputs.indexOf(o) + 1} „${o.name}“`).join(', ')]);
   const nv = rows.filter(r => r[2]).length;
-  box.innerHTML = `<p class="meta" style="margin:0 0 8px">${nv ? nv + ' virtuelle Geräteseite(n) erkannt.' : 'Keine virtuellen Geräte erkannt (Erkennung nach Namen: BlackHole, VB-Cable, Loopback, RØDE Connect …).'}</p>`
+  box.innerHTML = `<p class="meta" style="margin:0 0 8px">${nv ? nv + ' virtuelle Geräteseite(n) erkannt.' : 'Keine virtuellen Geräte erkannt (Erkennung nach Namen: BlackHole, VB-Cable, Loopback, RØDE Connect, „Kabel …“).'}</p>`
     + `<table class="stat dev"><tr><th>Gerät</th><th>Seite</th><th>Virtuell</th><th>Im Recorder</th></tr>`
     + rows.map(r => `<tr><td>${esc(r[0])}</td><td>${r[1]}</td><td>${r[2] ? '<span class="ok">ja</span>' : '–'}</td><td>${esc(r[3] || '–')}</td></tr>`).join('') + '</table>';
 }
