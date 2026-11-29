@@ -36,7 +36,7 @@
   .strip{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:grid;gap:8px}
   .strip.off{opacity:.72}
   .s-head{display:grid;grid-template-columns:auto minmax(0,11rem) minmax(0,1fr) auto;gap:8px;align-items:center}
-  .s-ctl{display:grid;grid-template-columns:5.4rem minmax(0,1fr) 4.8rem minmax(0,1fr) 5.4rem 6.6rem;gap:10px;align-items:center;font-size:13px;color:var(--muted)}
+  .s-ctl{display:grid;grid-template-columns:5.4rem minmax(0,1fr) 6.4rem minmax(0,1fr) 5.4rem 6.6rem;gap:10px;align-items:center;font-size:13px;color:var(--muted)}
   .num{text-align:right;font-variant-numeric:tabular-nums;color:var(--fg);white-space:nowrap}
   .badge{font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;background:var(--plane);white-space:nowrap}
   input[type=text],select{width:100%;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);font:inherit;font-size:14px}
@@ -54,7 +54,7 @@
   .chip.dim{opacity:.5}
   .sends{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:6px 18px}
   .sends:empty{display:none}
-  .send{display:grid;grid-template-columns:minmax(0,8rem) minmax(0,1fr) 4.4rem;gap:8px;align-items:center;font-size:13px;color:var(--muted)}
+  .send{display:grid;grid-template-columns:minmax(0,8rem) minmax(0,1fr) 6.4rem;gap:8px;align-items:center;font-size:13px;color:var(--muted)}
   .send span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg)}
   .strip.gated .s-ctl .meter i{opacity:.35}
   .recmix{display:grid;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
@@ -115,14 +115,17 @@
   .row2{display:flex;gap:8px;align-items:center;margin-top:12px;font-size:14px;flex-wrap:wrap}
   .row2 select{width:auto}
   table.dev th{width:auto}
+  .nbw{display:flex;align-items:center;justify-content:flex-end;gap:4px}
+  input[type=text].nb{width:3.9rem;text-align:right;padding:3px 6px;font-size:13px;font-variant-numeric:tabular-nums}
+  .nbw .unit{font-size:12px;color:var(--muted);min-width:2.3rem}
   [hidden]{display:none!important}
 
   @media (max-width:720px){
     .s-head{grid-template-columns:auto minmax(0,1fr) auto}
     .s-head select{grid-column:1/-1;order:5}
-    .s-ctl{grid-template-columns:4.8rem minmax(0,1fr) 4.8rem}
+    .s-ctl{grid-template-columns:4.8rem minmax(0,1fr) 6.4rem}
     .s-ctl .meter{grid-column:1/3}
-    .send{grid-template-columns:minmax(0,6rem) minmax(0,1fr) 4.2rem}
+    .send{grid-template-columns:minmax(0,6rem) minmax(0,1fr) 6.4rem}
     .file{grid-template-columns:minmax(0,1fr) auto}
     .file audio{grid-column:1/-1;order:5}
   }
@@ -286,7 +289,7 @@
 
 <script>
 'use strict';
-const APP_VERSION = '2.4', APP_DATE = '29.11.2026';
+const APP_VERSION = '2.5', APP_DATE = '29.11.2026';
 const MAX_IN = 8, MAX_OUT = 8;
 
 /* ================= Helfer ================= */
@@ -320,6 +323,29 @@ const stamp = t => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.g
 const safeName = s => (s || '').replace(/[^\wäöüÄÖÜß\- ]+/g, '').trim().replace(/\s+/g, '_').slice(0, 40) || 'Spur';
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2800); }
+/* Zahlenfeld zum Schieberegler: Eingabe per Tastatur (Komma oder Punkt), Enter übernimmt, Pfeiltasten ±0,5 */
+function numBox(range) {
+  const muteAt = +range.min === -40;
+  const fmt = v => String(+v).replace('.', ',');
+  const n = h('input', { type: 'text', class: 'nb', inputmode: 'decimal', value: fmt(range.value), 'aria-label': (range.getAttribute('aria-label') || 'Wert') + ' in dB' });
+  const unit = h('span', { class: 'unit' });
+  const showUnit = () => { unit.textContent = (muteAt && +range.value <= -40) ? 'stumm' : 'dB'; };
+  const apply = v => {
+    v = Math.min(+range.max, Math.max(+range.min, Math.round(v * 2) / 2));
+    range.value = v; n.value = fmt(range.value); showUnit();
+    range.dispatchEvent(new Event('input'));
+  };
+  n.addEventListener('change', () => { const v = parseFloat(String(n.value).replace(',', '.').replace(/[^0-9.+-]/g, '')); if (isFinite(v)) apply(v); else n.value = fmt(range.value); });
+  n.addEventListener('keydown', e => {
+    if (e.key === 'Enter') n.blur();
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); apply(+range.value + (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 3 : 0.5)); }
+  });
+  n.addEventListener('focus', () => n.select());
+  range.addEventListener('input', () => { if (document.activeElement !== n) n.value = fmt(range.value); showUnit(); });
+  showUnit();
+  return h('span', { class: 'nbw' }, n, unit);
+}
+
 function confirmBtn(label, fn, cls = 'sm') {
   const b = h('button', { class: cls, onclick: () => {
     if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Wirklich?'; setTimeout(() => { b.dataset.sure = ''; b.textContent = label; }, 3000); return; }
@@ -333,13 +359,22 @@ const HAS_NS = !!(navigator.mediaDevices && navigator.mediaDevices.getSupportedC
 /* Störgeräuschfilter: Hochpass gegen Rumpeln + adaptives Noise-Gate (senkt Pausen um "range" dB) */
 const NR = {
   off: null,
+  ki: { hp: 60, ai: true, txt: 'KI (RNNoise)' },
   light: { hp: 80, margin: 6, range: -12, txt: 'Leicht' },
   mid: { hp: 90, margin: 8, range: -24, txt: 'Mittel' },
   strong: { hp: 100, margin: 10, range: -45, txt: 'Stark' },
   sys: { hp: 80, txt: 'Browser-Sprachfilter' }
 };
-const NR_TXT = { off: 'Filter: aus', light: 'Filter: leicht', mid: 'Filter: mittel', strong: 'Filter: stark', sys: 'Filter: Browser' };
+const NR_TXT = { off: 'Filter: aus', ki: 'Filter: KI', light: 'Filter: leicht', mid: 'Filter: mittel', strong: 'Filter: stark', sys: 'Filter: Browser' };
 let WURL = null;
+/* KI-Rauschunterdrückung: Worklet-Modul pro Audio-Kontext einmal laden (1,9 MB, danach im Browser-Cache) */
+function ensureRnn(c) {
+  if (!c.__rnn) c.__rnn = c.audioWorklet.addModule(new URL('rnnoise/rnnoise-worklet.js', location.href).href)
+    .then(() => { c.__rnnOK = true; })
+    .catch(e => { log('error', 'KI-Filter konnte nicht geladen werden: ' + (e.message || e.name) + (location.protocol === 'file:' ? ' – bei lokal geöffneter Datei nicht möglich, bitte über GitHub Pages öffnen' : '')); });
+  return c.__rnn;
+}
+const killNode = n => { try { if (n.__rnn) n.port.postMessage('free'); n.disconnect(); } catch {} };
 const SINK_CTX = typeof AudioContext !== 'undefined' && 'setSinkId' in AudioContext.prototype;
 const SINK_EL = typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype;
 const MODE = SINK_CTX ? 'eigener AudioContext je Ausgang (niedrige Latenz)' : SINK_EL ? 'Audio-Elemente mit setSinkId (Safari/Firefox, etwas mehr Latenz)' : 'nur Standard-Ausgabe (Browser kann keine Ausgabegeräte wählen)';
@@ -516,16 +551,17 @@ function makeInput(i, cfg = {}) {
     const was = s.nr; s.nr = nrSel.value; saveInputs();
     log('info', `E${s.idx + 1} „${s.name}“: ${NR_TXT[s.nr]}`);
     if (was === 'sys' || s.nr === 'sys') queue(async () => { await openInput(s); await rebuildGraph(); });  // Browser-Filter braucht neuen Stream
+    else if (s.nr === 'ki' && ctx) queue(async () => { await ensureRnn(ctx); setChannelMode(s); });
     else setChannelMode(s);
   }}, ...Object.entries(NR_TXT).filter(([v]) => v !== 'sys' || HAS_NS).map(([v, t]) => h('option', { value: v }, t)));
   nrSel.value = s.nr;
   const del = h('button', { class: 'sm', title: 'Eingang entfernen', onclick: () => removeInput(s) }, '×');
-  const gainVal = h('span', { class: 'num' }, fmtDb(s.gainDb));
   const gain = h('input', { type: 'range', min: -24, max: 36, step: 0.5, value: s.gainDb, 'aria-label': 'Pegel', oninput: () => {
-    s.gainDb = +gain.value; gainVal.textContent = fmtDb(s.gainDb); saveInputs();
+    s.gainDb = +gain.value; saveInputs();
     if (s.gain) s.gain.gain.setTargetAtTime(dbToLin(s.gainDb), ctx.currentTime, 0.01);
     outputs.forEach(o => updateSend(o, s.idx));
   }});
+  const gainVal = numBox(gain);
   const lvl = h('button', { class: 'sm', title: '5 Sekunden normal sprechen – der Pegel wird automatisch eingestellt', onclick: () => autoLevel(s) }, 'Einpegeln');
   const m = meterUI();
   const meta = h('div', { class: 'meta' });
@@ -560,6 +596,14 @@ function inputChain(c, src, s, dest, links, report) {
   const f = NR[s.nr];
   if (f) {
     let last = dest;
+    if (f.ai) {
+      if (c.__rnnOK) {
+        const rn = new AudioWorkletNode(c, 'rnnoise-proc', { processorOptions: { report: !!report } });
+        rn.__rnn = true;
+        if (report) rn.port.onmessage = e => { s.vad = e.data.vad; };
+        rn.connect(dest); links.push(rn); last = rn;
+      } else if (report) log('warn', `E${s.idx + 1}: KI-Filter noch nicht geladen – vorübergehend nur Hochpass`);
+    }
     if (f.margin != null) {
       const gate = new AudioWorkletNode(c, 'gate-proc', { processorOptions: { margin: f.margin, range: f.range, report: !!report } });
       if (report) gate.port.onmessage = e => { s.gateOpen = e.data.open; };
@@ -576,7 +620,7 @@ const needsGate = s => !!(NR[s.nr] && NR[s.nr].margin != null);
 function applyChannel(s) {
   if (!s.src) return;
   try { s.src.disconnect(); } catch {}
-  for (const n of s.shapeLinks) try { n.disconnect(); } catch {}
+  for (const n of s.shapeLinks) killNode(n);
   s.shapeLinks = [];
   s.src.connect(s.split);
   s.curMode = s.ch === 'auto' ? (s.eff || 'stereo') : s.ch;
@@ -598,7 +642,7 @@ function fillInputSelect(s) {
 }
 
 function closeInput(s) {
-  for (const n of [s.src, s.split, s.gain, ...s.shapeLinks]) if (n) try { n.disconnect(); } catch {}
+  for (const n of [s.src, s.split, s.gain, ...s.shapeLinks]) if (n) killNode(n);
   if (s.stream) s.stream.getTracks().forEach(t => t.stop());
   s.stream = s.src = s.split = s.aL = s.aR = s.gain = s.analyser = null; s.shapeLinks = []; s.level = 0; s.curMode = '';
 }
@@ -626,6 +670,7 @@ async function openInput(s) {
       s.gain.connect(s.analyser);
       s.det = { l: 0, r: 0, both: 0 };
       s.hf = { n: 0, max: 0, verdict: '', logged: false };
+      if (s.nr === 'ki') await ensureRnn(ctx);
       applyChannel(s);
       const st = tr.getSettings ? tr.getSettings() : {};
       log('ok', `E${s.idx + 1} „${s.name}“ geöffnet: ${s.label}${st.sampleRate ? ' · Browser meldet ' + st.sampleRate / 1000 + ' kHz' : ''}${st.channelCount ? ' · ' + st.channelCount + ' Kanal/Kanäle' : ''} · ${CH_TXT[s.ch]}`);
@@ -650,7 +695,7 @@ function updateInputMeta(s) {
   if (st.channelCount) parts.push(st.channelCount === 1 ? 'Gerät mono' : 'Gerät ' + st.channelCount + ' Kanäle');
   if (s.curMode) parts.push(MODE_TXT[s.curMode] + (s.ch === 'auto' ? (s.eff ? ' (automatisch erkannt)' : ' (Auto, prüft Signal …)') : ''));
   if (st.latency) parts.push('Eingangslatenz ≈ ' + Math.round(st.latency * 1000) + ' ms');
-  if (NR[s.nr]) parts.push('Filter ' + NR[s.nr].txt + (NR[s.nr].margin != null ? ` (Hochpass ${NR[s.nr].hp} Hz, Pausen −${-NR[s.nr].range} dB)` : ` (Hochpass ${NR[s.nr].hp} Hz)`));
+  if (NR[s.nr]) parts.push('Filter ' + NR[s.nr].txt + (NR[s.nr].ai ? ' – entfernt Störgeräusche auch beim Sprechen, +10 ms' : NR[s.nr].margin != null ? ` (Hochpass ${NR[s.nr].hp} Hz, Pausen −${-NR[s.nr].range} dB)` : ` (Hochpass ${NR[s.nr].hp} Hz)`));
   if (VIRT.test(s.label)) parts.push('virtuelles Kabel');
   const hf = s.hf;
   if (hf.verdict === 'ok') parts.push('volle Bandbreite ✓');
@@ -688,11 +733,11 @@ function makeOutput(cfg = {}) {
     queue(() => rebuildOutput(o));
   }}, 'Aus');
   const del = i >= 2 ? h('button', { class: 'sm', title: 'Ausgang entfernen', onclick: () => removeOutput(o) }, '×') : null;
-  const volVal = h('span', { class: 'num' }, fmtVol(o.volDb));
   const vol = h('input', { type: 'range', min: -40, max: 24, step: 0.5, value: o.volDb, 'aria-label': 'Lautstärke', oninput: () => {
-    o.volDb = +vol.value; volVal.textContent = fmtVol(o.volDb); saveOutputs();
+    o.volDb = +vol.value; saveOutputs();
     if (o.outGain) o.outGain.gain.setTargetAtTime(volLin(o.volDb), o.outGain.context.currentTime, 0.01);
   }});
+  const volVal = numBox(vol);
   const m = meterUI();
   const routes = h('div', { class: 'routes' });
   const sends = h('div', { class: 'sends' });
@@ -719,10 +764,10 @@ function renderAssign(chipBox, sendBox, routes, dbs, onToggle, onLevel) {
     const c = h('button', { class: 'chip' + (s.stream ? '' : ' dim'), 'aria-pressed': String(!!routes[k]), onclick: () => onToggle(k) }, `E${k + 1} · ${s.name}`);
     chipBox.append(c);
     if (routes[k]) {
-      const val = h('span', { class: 'num' }, fmtVol(dbs[k]));
       const r = h('input', { type: 'range', min: -40, max: 24, step: 0.5, value: dbs[k], 'aria-label': 'Pegel von E' + (k + 1), oninput: () => {
-        dbs[k] = +r.value; val.textContent = fmtVol(dbs[k]); onLevel(k);
+        dbs[k] = +r.value; onLevel(k);
       }});
+      const val = numBox(r);
       sendBox.append(h('div', { class: 'send' }, h('span', { title: s.name }, `E${k + 1} · ${s.name}`), r, val));
     }
     return c;
@@ -802,7 +847,7 @@ function updateOutputUI(o) {
 }
 
 async function teardownOutput(o) {
-  for (const n of o.links) try { n.disconnect(); } catch {}
+  for (const n of o.links) killNode(n);
   for (const [a, b] of o.taps) try { a.disconnect(b); } catch {}
   for (const n of [o.outGain, o.limiter]) if (n) try { n.disconnect(); } catch {}
   if (o.el) { o.el.pause(); o.el.srcObject = null; o.el = null; }
@@ -829,13 +874,14 @@ async function buildOutput(o) {
     try {
       if (SINK_CTX) {
         let octx;
-        try { octx = new AudioContext({ latencyHint: SET.latency, sinkId: o.deviceId || '' }); }
-        catch { octx = new AudioContext({ latencyHint: SET.latency }); if (o.deviceId) await octx.setSinkId(o.deviceId); }
+        try { octx = new AudioContext({ latencyHint: SET.latency, sampleRate: 48000, sinkId: o.deviceId || '' }); }
+        catch { octx = new AudioContext({ latencyHint: SET.latency, sampleRate: 48000 }); if (o.deviceId) await octx.setSinkId(o.deviceId); }
         o.octx = octx;
         octx.onstatechange = () => { if (octx.state !== 'running' && octx.state !== 'closed') log('warn', `A${outputs.indexOf(o) + 1}: Audio-Kontext ${octx.state}`); };
         makeChain(octx, o);
         o.limiter.connect(octx.destination);
         if (srcs.some(s => s && needsGate(s))) await octx.audioWorklet.addModule(WURL);
+        if (srcs.some(s => s && s.nr === 'ki')) await ensureRnn(octx);
         srcs.forEach((s, k) => {
           if (!s) return;
           const src = octx.createMediaStreamSource(s.stream);
@@ -1567,7 +1613,8 @@ $('#btnStart').onclick = async () => {
   }
   $('#btnStart').disabled = true;
   try {
-    ctx = new AudioContext({ latencyHint: SET.latency });
+    // Fest 48 kHz: Standard für Video/Stream und nötig für die KI-Rauschunterdrückung
+    try { ctx = new AudioContext({ latencyHint: SET.latency, sampleRate: 48000 }); } catch { ctx = new AudioContext({ latencyHint: SET.latency }); }
     ctx.onstatechange = () => {
       log(ctx.state === 'running' || (ctx.state === 'suspended' && !recording) ? 'info' : 'warn', 'Audio-System: ' + ctx.state);
       if (ctx.state === 'suspended' || ctx.state === 'interrupted') ctx.resume().catch(() => {});
