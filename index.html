@@ -1,0 +1,671 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ton-Recorder</title>
+<style>
+  :root{
+    --bg:#f4f5f7; --card:#fff; --fg:#1b1d22; --muted:#6b7280; --line:#e3e5ea;
+    --accent:#2563eb; --rec:#dc2626; --ok:#16a34a; --warn:#d97706;
+    --meter-bg:#e9ecf1;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#111317; --card:#1b1e24; --fg:#e8eaee; --muted:#9aa1ad; --line:#2b2f37; --meter-bg:#262a32; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--fg)}
+  header{display:flex;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line);background:var(--card);position:sticky;top:0;z-index:5}
+  header h1{font-size:18px;margin:0;font-weight:650}
+  #status{color:var(--muted);font-size:13px;margin-left:auto;text-align:right}
+  main{max-width:980px;margin:0 auto;padding:18px;display:grid;gap:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+  .card h2{font-size:15px;margin:0 0 12px;font-weight:650;display:flex;align-items:center;gap:8px}
+  .card h2 .sub{font-weight:400;color:var(--muted);font-size:13px}
+  .grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(290px,1fr))}
+  .slot{border:1px solid var(--line);border-radius:10px;padding:12px;display:grid;gap:9px}
+  .slot.inactive{opacity:.65}
+  .head{display:flex;gap:8px;align-items:center}
+  .badge{font-size:12px;font-weight:650;padding:2px 8px;border-radius:999px;background:var(--meter-bg);white-space:nowrap}
+  select{flex:1;min-width:0;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);font:inherit;font-size:14px}
+  .row{display:grid;grid-template-columns:78px 1fr 62px;gap:8px;align-items:center;font-size:13px;color:var(--muted)}
+  .row span:last-child{text-align:right;font-variant-numeric:tabular-nums;color:var(--fg)}
+  input[type=range]{width:100%}
+  .meter{position:relative;height:12px;border-radius:6px;background:var(--meter-bg);overflow:hidden}
+  .meter .bar{position:absolute;inset:0 auto 0 0;width:0;background:linear-gradient(90deg,var(--ok) 0 70%,#eab308 70% 90%,var(--rec) 90%);background-size:var(--mw,100%) 100%}
+  .meter .clip{position:absolute;right:0;top:0;bottom:0;width:8px;background:transparent}
+  .meter .clip.on{background:var(--rec)}
+  .meterrow{display:grid;grid-template-columns:1fr 70px;gap:8px;align-items:center}
+  .meterrow span{font-size:12px;text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}
+  .meta{font-size:12px;color:var(--muted);min-height:16px}
+  .meta.err{color:var(--rec)} .meta .warn{color:var(--warn)}
+  button{font:inherit;font-size:14px;padding:7px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
+  button:hover{border-color:var(--muted)}
+  button:disabled{opacity:.5;cursor:default}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button.mon{white-space:nowrap}
+  button.mon.on{background:var(--ok);border-color:var(--ok);color:#fff}
+  button.x{padding:4px 9px}
+  .routes{display:flex;gap:12px;align-items:center;font-size:13px;color:var(--muted);flex-wrap:wrap}
+  .routes label{display:flex;gap:4px;align-items:center;color:var(--fg)}
+  .routes label.dis{color:var(--muted)}
+  .recbar{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+  #btnRec{font-size:16px;padding:10px 20px;display:flex;align-items:center;gap:8px}
+  #btnRec .dot{width:12px;height:12px;border-radius:50%;background:var(--rec)}
+  #btnRec.active{background:var(--rec);border-color:var(--rec);color:#fff}
+  #btnRec.active .dot{background:#fff;border-radius:2px}
+  #timer{font-size:26px;font-variant-numeric:tabular-nums;font-weight:600;min-width:110px}
+  .opts{display:flex;gap:14px;font-size:13px;flex-wrap:wrap}
+  .opts label{display:flex;gap:5px;align-items:center}
+  .hint{font-size:12.5px;color:var(--muted);margin:10px 0 0}
+  .take{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:grid;gap:8px}
+  .take-head{display:flex;gap:8px;align-items:center;font-size:13.5px;flex-wrap:wrap}
+  .take-head .info{color:var(--muted)}
+  .take-head .warn{color:var(--rec);font-weight:600}
+  .take-head button{margin-left:auto}
+  .file{display:grid;grid-template-columns:150px 1fr auto;gap:10px;align-items:center;font-size:13px}
+  .file audio{width:100%;height:32px}
+  .file a{color:var(--accent);text-decoration:none;font-weight:600;white-space:nowrap}
+  #takes:empty::before{content:"Noch keine Aufnahmen.";color:var(--muted);font-size:13px}
+  #startCard{max-width:620px;margin:40px auto;text-align:center}
+  #startCard p{color:var(--muted)}
+  details{font-size:13.5px} details summary{cursor:pointer;font-weight:600}
+  details ul{padding-left:18px;margin:8px 0 0} details li{margin:4px 0}
+  code{font-size:12.5px;background:var(--meter-bg);padding:1px 4px;border-radius:4px}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <h1>Ton-Recorder</h1>
+  <div id="status">Audio nicht aktiv</div>
+</header>
+
+<section id="startCard" class="card">
+  <h2 style="justify-content:center">Audio aktivieren</h2>
+  <p>Der Browser fragt einmal nach Mikrofonzugriff. Danach erscheinen alle Ein- und Ausgabegeräte mit ihren Namen.</p>
+  <button id="btnStart" class="primary">Mikrofonzugriff erlauben &amp; starten</button>
+  <p class="hint" id="startHint"></p>
+</section>
+
+<main id="app" hidden>
+  <section class="card">
+    <h2>Eingänge <span class="sub">bis zu 3 Mikrofone gleichzeitig</span></h2>
+    <div class="grid" id="inputs"></div>
+    <p class="hint">Der Pegelregler wirkt auf Aufnahme <em>und</em> Monitoring. Echo-, Rausch- und automatische Pegelkorrektur des Browsers sind abgeschaltet (Rohsignal).</p>
+  </section>
+
+  <section class="card">
+    <h2>Ausgänge / Monitoring <span class="sub">die Lautstärke wirkt nur aufs Mithören</span></h2>
+    <div class="grid" id="outputs"></div>
+    <div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <button id="btnAddOut">+ Ausgang</button>
+      <span class="hint" id="modeHint" style="margin:0"></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Aufnahme</h2>
+    <div class="recbar">
+      <button id="btnRec"><span class="dot"></span><span class="lbl">Aufnahme</span></button>
+      <div id="timer">0:00.0</div>
+      <div class="opts">
+        <label><input type="checkbox" id="optMix" checked> Mix (eine Datei)</label>
+        <label><input type="checkbox" id="optSplit" checked> Einzelspuren</label>
+      </div>
+    </div>
+    <p class="hint">Format: WAV, 24 bit, Abtastrate des Audio-Systems. Alle Spuren laufen über denselben Audiotakt und sind sample-genau synchron. Die Aufnahme liegt bis zum Download im Arbeitsspeicher (≈ 10 MB pro Spur und Minute).</p>
+  </section>
+
+  <section class="card">
+    <h2>Aufnahmen</h2>
+    <div id="takes" style="display:grid;gap:10px"></div>
+  </section>
+
+  <section class="card">
+    <details>
+      <summary>So funktioniert die Signalkette</summary>
+      <ul>
+        <li><b>Eingang:</b> <code>getUserMedia</code> mit fester <code>deviceId</code> → <code>MediaStreamSource</code> → Gain (Pegel) → Pegelmesser.</li>
+        <li><b>Aufnahme:</b> Jeder Eingang geht auf einen eigenen Eingang eines <code>AudioWorklet</code>-Knotens. Der sammelt die Samples (mono, 32-bit float) im Audio-Thread und schickt sie blockweise an die Seite. Beim Stopp entstehen daraus die WAV-Dateien; der Mix ist die Summe der Spuren.</li>
+        <li><b>Monitoring (Chrome/Edge):</b> Jeder Ausgang bekommt einen eigenen <code>AudioContext</code> mit <code>sinkId</code> = Ausgabegerät. Die Mikro-Streams gehen direkt dort hinein, das ergibt die niedrigste Latenz.</li>
+        <li><b>Monitoring (Safari/Firefox):</b> Dort gibt es <code>AudioContext.setSinkId</code> nicht. Die Mischung je Ausgang geht deshalb in eine <code>MediaStreamDestination</code> und von dort in ein <code>&lt;audio&gt;</code>-Element mit <code>setSinkId</code>. Das funktioniert, hat aber etwas mehr Latenz.</li>
+        <li><b>Taktdrift:</b> Getrennte Geräte haben getrennte Quarztakte. Der Browser gleicht das per Resampling aus; bei sehr langen Aufnahmen können vereinzelt Knackser auftreten. Am stabilsten ist ein Audiointerface mit mehreren Eingängen oder ein Aggregat-Gerät aus „Audio-MIDI-Setup“.</li>
+      </ul>
+    </details>
+  </section>
+</main>
+
+<script>
+'use strict';
+
+/* ---------- Konstanten & Helfer ---------- */
+const MAX_IN = 3, MAX_OUT = 3;
+const $ = s => document.querySelector(s);
+const h = (tag, props = {}, ...kids) => {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k in el) el[k] = v;
+    else el.setAttribute(k, v);
+  }
+  for (const c of kids) if (c != null) el.append(c);
+  return el;
+};
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('tonrec.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('tonrec.' + k, JSON.stringify(v)); } catch {} }
+};
+const dbToLin = db => Math.pow(10, db / 20);
+const volLin = db => db <= -40 ? 0 : dbToLin(db);
+const fmtDb = db => (db > 0 ? '+' : '') + db.toFixed(1) + ' dB';
+const fmtVol = db => db <= -40 ? 'stumm' : fmtDb(db);
+const fmtTime = sec => { const m = Math.floor(sec / 60), s = sec - m * 60; return m + ':' + s.toFixed(1).padStart(4, '0'); };
+const setStatus = t => { $('#status').textContent = t; };
+const safeName = s => (s || '').replace(/[^\wäöüÄÖÜß\- ]+/g, '').trim().replace(/\s+/g, '_').slice(0, 40) || 'Spur';
+
+const RAW = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+const SINK_CTX = typeof AudioContext !== 'undefined' && 'setSinkId' in AudioContext.prototype;
+const SINK_EL = typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype;
+
+/* ---------- AudioWorklet: Aufnahme-Prozessor ---------- */
+const WORKLET = `
+class RecProc extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.on = false; this.n = 0; this.size = 4096; this.bufs = null;
+    this.port.onmessage = e => {
+      const c = e.data.cmd;
+      if (c === 'start') { this.on = true; this.n = 0; this.bufs = null; }
+      else if (c === 'stop') { this.flush(); this.on = false; this.port.postMessage({ done: true }); }
+    };
+  }
+  flush() {
+    if (this.bufs && this.n > 0) {
+      const out = this.bufs.map(b => b.slice(0, this.n));
+      this.port.postMessage({ chunk: out }, out.map(b => b.buffer));
+    }
+    this.n = 0; this.bufs = null;
+  }
+  process(inputs) {
+    if (!this.on) return true;
+    const k = inputs.length;
+    if (!this.bufs) this.bufs = Array.from({ length: k }, () => new Float32Array(this.size));
+    let frames = 128;
+    for (let i = 0; i < k; i++) { if (inputs[i] && inputs[i][0]) { frames = inputs[i][0].length; break; } }
+    for (let i = 0; i < k; i++) {
+      const ch = inputs[i] && inputs[i][0];
+      if (ch) this.bufs[i].set(ch, this.n);
+    }
+    this.n += frames;
+    if (this.n + 128 > this.size) this.flush();
+    return true;
+  }
+}
+registerProcessor('rec-proc', RecProc);
+`;
+
+/* ---------- Zustand ---------- */
+let ctx = null, recNode = null, recSink = null;
+let devices = { inputs: [], outputs: [] };
+const inputs = [];
+const outputs = [];
+let recording = false, stopping = false, recChunks = null, recMeta = null, recFrames = 0, recStartDate = null;
+let takeCounter = 0;
+const takes = [];
+
+/* Alle Umbauten des Audio-Graphen laufen nacheinander, damit sich asynchrone Schritte nicht überholen. */
+let chain = Promise.resolve();
+const queue = fn => (chain = chain.then(fn).catch(e => { console.error(e); setStatus('Fehler: ' + (e.message || e)); }));
+
+/* ---------- Eingänge ---------- */
+function makeInput(i) {
+  const s = {
+    idx: i, deviceId: store.get('in' + i, null), gainDb: store.get('ing' + i, 0),
+    stream: null, src: null, gain: null, analyser: null, label: '', msg: '', level: 0, clipUntil: 0, ui: {}
+  };
+  const sel = h('select', { onchange: () => {
+    s.deviceId = sel.value; store.set('in' + i, s.deviceId);
+    queue(async () => { await openInput(s); await rebuildGraph(); });
+  }});
+  const gainVal = h('span', {}, fmtDb(s.gainDb));
+  const gain = h('input', { type: 'range', min: -24, max: 24, step: 0.5, value: s.gainDb, oninput: () => {
+    s.gainDb = +gain.value; gainVal.textContent = fmtDb(s.gainDb); store.set('ing' + i, s.gainDb);
+    const lin = dbToLin(s.gainDb);
+    if (s.gain) s.gain.gain.setTargetAtTime(lin, ctx.currentTime, 0.01);
+    for (const o of outputs) { const g = o.inGains[i]; if (g) g.gain.setTargetAtTime(lin, g.context.currentTime, 0.01); }
+  }});
+  const bar = h('div', { class: 'bar' }), clip = h('div', { class: 'clip' });
+  const db = h('span', {}, '–∞');
+  const meta = h('div', { class: 'meta' });
+  const el = h('div', { class: 'slot' },
+    h('div', { class: 'head' }, h('span', { class: 'badge' }, 'E' + (i + 1)), sel),
+    h('div', { class: 'row' }, h('span', {}, 'Pegel'), gain, gainVal),
+    h('div', { class: 'meterrow' }, h('div', { class: 'meter' }, bar, clip), db),
+    meta
+  );
+  s.ui = { el, sel, bar, clip, db, meta };
+  $('#inputs').append(el);
+  inputs.push(s);
+}
+
+function fillInputSelect(s) {
+  const sel = s.ui.sel, cur = s.deviceId;
+  sel.replaceChildren(h('option', { value: '' }, '— aus —'),
+    ...devices.inputs.map((d, k) => h('option', { value: d.deviceId }, d.label || ('Mikrofon ' + (k + 1)))));
+  sel.value = devices.inputs.some(d => d.deviceId === cur) ? cur : '';
+  sel.disabled = recording;
+}
+
+function closeInput(s) {
+  for (const n of [s.src, s.gain]) if (n) try { n.disconnect(); } catch {}
+  if (s.stream) s.stream.getTracks().forEach(t => t.stop());
+  s.stream = s.src = s.gain = s.analyser = null; s.level = 0;
+}
+
+async function openInput(s) {
+  closeInput(s);
+  s.msg = '';
+  if (s.deviceId) {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: s.deviceId }, ...RAW } });
+      const tr = stream.getAudioTracks()[0];
+      s.stream = stream;
+      s.label = tr.label || labelOfInput(s.deviceId);
+      tr.addEventListener('ended', () => { s.msg = 'Gerät wurde getrennt.'; updateInputMeta(s); });
+      tr.addEventListener('mute', () => { s.msg = 'Stummgeschaltet – der Browser erlaubt evtl. nur ein Mikro gleichzeitig (Chrome verwenden).'; updateInputMeta(s); });
+      tr.addEventListener('unmute', () => { s.msg = ''; updateInputMeta(s); });
+      s.src = ctx.createMediaStreamSource(stream);
+      s.gain = ctx.createGain(); s.gain.gain.value = dbToLin(s.gainDb);
+      s.analyser = ctx.createAnalyser(); s.analyser.fftSize = 1024;
+      s.src.connect(s.gain); s.gain.connect(s.analyser);
+    } catch (e) {
+      closeInput(s);
+      s.msg = 'Fehler: ' + (e.message || e.name);
+    }
+  }
+  updateInputMeta(s);
+}
+
+function labelOfInput(id) { const d = devices.inputs.find(d => d.deviceId === id); return d ? d.label : ''; }
+
+function updateInputMeta(s) {
+  const m = s.ui.meta;
+  s.ui.el.classList.toggle('inactive', !s.stream);
+  m.classList.toggle('err', !!s.msg && s.msg.startsWith('Fehler'));
+  if (s.msg) { m.textContent = s.msg; return; }
+  if (!s.stream) { m.textContent = 'inaktiv'; return; }
+  const st = s.stream.getAudioTracks()[0].getSettings ? s.stream.getAudioTracks()[0].getSettings() : {};
+  const parts = [];
+  if (st.channelCount) parts.push(st.channelCount === 1 ? 'mono' : st.channelCount + ' Kanäle → mono');
+  if (st.sampleRate) parts.push((st.sampleRate / 1000) + ' kHz');
+  if (st.latency) parts.push('Eingangslatenz ≈ ' + Math.round(st.latency * 1000) + ' ms');
+  m.textContent = parts.join(' · ') || 'aktiv';
+}
+
+/* ---------- Ausgänge ---------- */
+function makeOutput(cfg = {}) {
+  const i = outputs.length;
+  const o = {
+    deviceId: cfg.deviceId || '', volDb: cfg.volDb ?? -6, routes: cfg.routes || [true, true, true],
+    on: false, octx: null, outGain: null, el: null, dest: null, links: [], taps: [], inGains: [], latMs: null, err: '', ui: {}
+  };
+  const sel = h('select', { onchange: () => { o.deviceId = sel.value; saveOutputs(); if (o.on) queue(() => rebuildOutput(o)); else updateOutputUI(o); } });
+  const mon = h('button', { class: 'mon', onclick: () => { o.on = !o.on; queue(() => rebuildOutput(o)); } }, 'Mithören aus');
+  const volVal = h('span', {}, fmtVol(o.volDb));
+  const vol = h('input', { type: 'range', min: -40, max: 6, step: 0.5, value: o.volDb, oninput: () => {
+    o.volDb = +vol.value; volVal.textContent = fmtVol(o.volDb); saveOutputs();
+    if (o.outGain) o.outGain.gain.setTargetAtTime(volLin(o.volDb), o.outGain.context.currentTime, 0.01);
+  }});
+  const routeBoxes = [];
+  const routes = h('div', { class: 'routes' }, h('span', {}, 'Quellen:'));
+  for (let k = 0; k < MAX_IN; k++) {
+    const cb = h('input', { type: 'checkbox', checked: o.routes[k], onchange: () => {
+      o.routes[k] = cb.checked; saveOutputs(); if (o.on) queue(() => rebuildOutput(o));
+    }});
+    const lab = h('label', {}, cb, 'E' + (k + 1));
+    routeBoxes.push({ cb, lab }); routes.append(lab);
+  }
+  const pick = h('button', { class: 'x', hidden: true, title: 'Ausgabegerät freigeben', onclick: async () => {
+    try { const d = await navigator.mediaDevices.selectAudioOutput(); await refreshDevices(); o.deviceId = d.deviceId; saveOutputs(); fillOutputSelect(o); if (o.on) queue(() => rebuildOutput(o)); } catch {}
+  }}, 'Gerät…');
+  const del = h('button', { class: 'x', title: 'Ausgang entfernen', onclick: () => removeOutput(o) }, '×');
+  const meta = h('div', { class: 'meta' });
+  const el = h('div', { class: 'slot out' },
+    h('div', { class: 'head' }, h('span', { class: 'badge' }, 'A' + (i + 1)), sel, pick, mon, i >= 2 ? del : null),
+    h('div', { class: 'row' }, h('span', {}, 'Lautstärke'), vol, volVal),
+    routes, meta
+  );
+  o.ui = { el, sel, mon, meta, routeBoxes, pick, badge: el.querySelector('.badge') };
+  $('#outputs').append(el);
+  outputs.push(o);
+  fillOutputSelect(o);
+  updateOutputUI(o);
+  $('#btnAddOut').disabled = outputs.length >= MAX_OUT;
+  return o;
+}
+
+function saveOutputs() { store.set('outs', outputs.map(o => ({ deviceId: o.deviceId, volDb: o.volDb, routes: o.routes }))); }
+
+async function removeOutput(o) {
+  await queue(async () => { await teardownOutput(o); });
+  o.ui.el.remove();
+  outputs.splice(outputs.indexOf(o), 1);
+  outputs.forEach((x, k) => x.ui.badge.textContent = 'A' + (k + 1));
+  $('#btnAddOut').disabled = outputs.length >= MAX_OUT;
+  saveOutputs();
+}
+
+function fillOutputSelect(o) {
+  const sel = o.ui.sel;
+  const canPick = !SINK_CTX && !SINK_EL ? false : true;
+  sel.replaceChildren(h('option', { value: '' }, 'Standard-Ausgabe'),
+    ...devices.outputs.filter(d => d.deviceId !== 'default' && d.deviceId !== '')
+      .map((d, k) => h('option', { value: d.deviceId }, d.label || ('Ausgabe ' + (k + 1)))));
+  sel.value = [...sel.options].some(op => op.value === o.deviceId) ? o.deviceId : '';
+  sel.disabled = !canPick;
+  o.ui.pick.hidden = !(navigator.mediaDevices && navigator.mediaDevices.selectAudioOutput && devices.outputs.length === 0);
+}
+
+function outLabel(o) {
+  if (!o.deviceId) return 'Standard-Ausgabe';
+  const d = devices.outputs.find(d => d.deviceId === o.deviceId); return d ? d.label : '';
+}
+
+function updateOutputUI(o) {
+  o.ui.mon.classList.toggle('on', o.on);
+  o.ui.mon.textContent = o.on ? 'Mithören an' : 'Mithören aus';
+  o.ui.routeBoxes.forEach(({ lab }, k) => lab.classList.toggle('dis', !(inputs[k] && inputs[k].stream)));
+  const m = o.ui.meta; m.replaceChildren(); m.classList.toggle('err', !!o.err);
+  if (o.err) { m.textContent = o.err; return; }
+  const parts = [];
+  if (o.on && o.latMs != null) parts.push('Ausgangslatenz ≈ ' + Math.round(o.latMs) + ' ms' + (SINK_CTX ? '' : ' + Puffer'));
+  if (!o.on) parts.push('aus');
+  m.append(parts.join(' · '));
+  if (/lautsprecher|speaker/i.test(outLabel(o) || '') || (!o.deviceId && o.on)) {
+    m.append(' · ', h('span', { class: 'warn' }, 'Achtung Rückkopplung, wenn das Lautsprecher sind'));
+  }
+}
+
+async function teardownOutput(o) {
+  for (const n of o.links) try { n.disconnect(); } catch {}
+  for (const [a, b] of o.taps) try { a.disconnect(b); } catch {}
+  if (o.outGain) try { o.outGain.disconnect(); } catch {}
+  if (o.el) { o.el.pause(); o.el.srcObject = null; o.el = null; }
+  if (o.octx) { try { await o.octx.close(); } catch {} o.octx = null; }
+  o.links = []; o.taps = []; o.inGains = []; o.outGain = null; o.dest = null; o.latMs = null;
+}
+
+async function buildOutput(o) {
+  o.err = '';
+  if (o.on) {
+    const srcs = inputs.map((s, k) => (s.stream && o.routes[k]) ? s : null);
+    try {
+      if (SINK_CTX) {
+        // Eigener AudioContext pro Ausgang, direkt auf das Zielgerät
+        let octx;
+        try { octx = new AudioContext({ latencyHint: 'interactive', sinkId: o.deviceId || '' }); }
+        catch { octx = new AudioContext({ latencyHint: 'interactive' }); if (o.deviceId) await octx.setSinkId(o.deviceId); }
+        o.octx = octx;
+        o.outGain = octx.createGain(); o.outGain.gain.value = volLin(o.volDb);
+        o.outGain.connect(octx.destination);
+        srcs.forEach((s, k) => {
+          if (!s) return;
+          const src = octx.createMediaStreamSource(s.stream);
+          const g = octx.createGain(); g.gain.value = dbToLin(s.gainDb);
+          src.connect(g); g.connect(o.outGain);
+          o.inGains[k] = g; o.links.push(src, g);
+        });
+        await octx.resume();
+        o.latMs = ((octx.baseLatency || 0) + (octx.outputLatency || 0)) * 1000;
+      } else {
+        // Fallback: Mischung im Haupt-Context → MediaStream → <audio> mit setSinkId
+        o.outGain = ctx.createGain(); o.outGain.gain.value = volLin(o.volDb);
+        srcs.forEach(s => {
+          if (!s) return;
+          const rg = ctx.createGain();
+          s.gain.connect(rg); rg.connect(o.outGain);
+          o.links.push(rg); o.taps.push([s.gain, rg]);
+        });
+        if (SINK_EL) {
+          o.dest = ctx.createMediaStreamDestination();
+          o.outGain.connect(o.dest);
+          const el = new Audio(); el.srcObject = o.dest.stream;
+          if (o.deviceId) await el.setSinkId(o.deviceId);
+          await el.play();
+          o.el = el;
+        } else {
+          o.outGain.connect(ctx.destination);
+        }
+        o.latMs = ((ctx.baseLatency || 0) + (ctx.outputLatency || 0)) * 1000;
+      }
+    } catch (e) {
+      o.err = 'Fehler: ' + (e.message || e.name);
+      await teardownOutput(o);
+    }
+  }
+  updateOutputUI(o);
+}
+
+async function rebuildOutput(o) { await teardownOutput(o); await buildOutput(o); }
+
+/* ---------- Graph: Aufnahme-Knoten + alle Ausgänge ---------- */
+async function rebuildGraph() {
+  for (const o of outputs) await teardownOutput(o);
+  if (recNode) { try { recNode.disconnect(); } catch {} recNode.port.onmessage = null; }
+  inputs.forEach(s => { if (s.gain) { try { s.gain.disconnect(); } catch {} s.gain.connect(s.analyser); } });
+  const active = inputs.filter(s => s.stream);
+  recNode = new AudioWorkletNode(ctx, 'rec-proc', {
+    numberOfInputs: Math.max(1, active.length), numberOfOutputs: 1, outputChannelCount: [1],
+    channelCount: 1, channelCountMode: 'explicit', channelInterpretation: 'speakers'
+  });
+  recNode.port.onmessage = onRecMessage;
+  active.forEach((s, k) => s.gain.connect(recNode, 0, k));
+  recNode.connect(recSink);
+  for (const o of outputs) await buildOutput(o);
+  updateStatus();
+}
+
+function updateStatus() {
+  const n = inputs.filter(s => s.stream).length;
+  const m = outputs.filter(o => o.on).length;
+  setStatus(recording ? '● Aufnahme läuft' : `${n} Eingang/Eingänge aktiv · ${m} Ausgang/Ausgänge hören mit · ${ctx.sampleRate / 1000} kHz`);
+}
+
+/* ---------- Geräte ---------- */
+async function refreshDevices() {
+  const list = await navigator.mediaDevices.enumerateDevices();
+  devices.inputs = list.filter(d => d.kind === 'audioinput');
+  devices.outputs = list.filter(d => d.kind === 'audiooutput');
+  inputs.forEach(fillInputSelect);
+  outputs.forEach(o => { fillOutputSelect(o); updateOutputUI(o); });
+}
+
+/* ---------- Aufnahme ---------- */
+function startRec() {
+  const active = inputs.filter(s => s.stream);
+  if (!active.length) { setStatus('Kein Eingang aktiv – bitte ein Mikrofon wählen.'); return; }
+  recMeta = active.map(s => ({ name: s.label || ('Eingang ' + (s.idx + 1)), idx: s.idx }));
+  recChunks = active.map(() => []);
+  recFrames = 0; recStartDate = new Date(); recording = true; stopping = false;
+  recNode.port.postMessage({ cmd: 'start' });
+  inputs.forEach(s => s.ui.sel.disabled = true);
+  $('#btnRec').classList.add('active'); $('#btnRec .lbl').textContent = 'Stopp';
+  updateStatus();
+}
+
+function stopRec() {
+  if (!recording || stopping) return;
+  stopping = true;
+  $('#btnRec').disabled = true; $('#btnRec .lbl').textContent = 'Speichere…';
+  recNode.port.postMessage({ cmd: 'stop' });
+}
+
+function onRecMessage(e) {
+  const d = e.data;
+  if (d.chunk && recording) {
+    d.chunk.forEach((c, k) => { if (recChunks[k]) recChunks[k].push(c); });
+    recFrames += d.chunk[0].length;
+  }
+  if (d.done && recording) {
+    recording = false; stopping = false;
+    try { finishTake(); } catch (err) { setStatus('Speichern fehlgeschlagen: ' + err.message); }
+    inputs.forEach(s => s.ui.sel.disabled = false);
+    const b = $('#btnRec'); b.disabled = false; b.classList.remove('active'); $('#btnRec .lbl').textContent = 'Aufnahme';
+    updateStatus();
+  }
+}
+
+function concat(chunks) {
+  let len = 0; for (const c of chunks) len += c.length;
+  const out = new Float32Array(len); let p = 0;
+  for (const c of chunks) { out.set(c, p); p += c.length; }
+  return out;
+}
+
+function wav24(channels, sr) {
+  const nch = channels.length, len = channels[0].length, block = nch * 3, dataLen = len * block;
+  const buf = new ArrayBuffer(44 + dataLen), v = new DataView(buf);
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 36 + dataLen, true); str(8, 'WAVE');
+  str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, nch, true);
+  v.setUint32(24, sr, true); v.setUint32(28, sr * block, true); v.setUint16(32, block, true); v.setUint16(34, 24, true);
+  str(36, 'data'); v.setUint32(40, dataLen, true);
+  const u8 = new Uint8Array(buf); let p = 44;
+  for (let i = 0; i < len; i++) {
+    for (let c = 0; c < nch; c++) {
+      let s = channels[c][i]; s = s > 1 ? 1 : s < -1 ? -1 : s;
+      const x = Math.round(s * 8388607);
+      u8[p] = x & 255; u8[p + 1] = (x >> 8) & 255; u8[p + 2] = (x >> 16) & 255; p += 3;
+    }
+  }
+  return new Blob([buf], { type: 'audio/wav' });
+}
+
+const peakOf = a => { let m = 0; for (let i = 0; i < a.length; i++) { const x = Math.abs(a[i]); if (x > m) m = x; } return m; };
+
+function finishTake() {
+  const sr = ctx.sampleRate;
+  const tracks = recChunks.map(concat);
+  recChunks = null;
+  const len = tracks[0].length;
+  if (!len) return;
+  const pad = n => String(n).padStart(2, '0'), t = recStartDate;
+  const stamp = `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}_${pad(t.getHours())}${pad(t.getMinutes())}${pad(t.getSeconds())}`;
+  const wantMix = $('#optMix').checked, wantSplit = $('#optSplit').checked;
+  const files = []; let clipped = false;
+
+  if (tracks.length === 1) {
+    if (peakOf(tracks[0]) >= 1) clipped = true;
+    files.push({ title: recMeta[0].name, name: `Aufnahme_${stamp}_${safeName(recMeta[0].name)}.wav`, blob: wav24([tracks[0]], sr) });
+  } else {
+    if (wantMix || !wantSplit) {
+      const mix = new Float32Array(len);
+      for (const tr of tracks) for (let i = 0; i < len; i++) mix[i] += tr[i];
+      if (peakOf(mix) >= 1) clipped = true;
+      files.push({ title: 'Mix', name: `Aufnahme_${stamp}_Mix.wav`, blob: wav24([mix], sr) });
+    }
+    if (wantSplit) tracks.forEach((tr, k) => {
+      files.push({ title: `E${recMeta[k].idx + 1}: ${recMeta[k].name}`, name: `Aufnahme_${stamp}_E${recMeta[k].idx + 1}_${safeName(recMeta[k].name)}.wav`, blob: wav24([tr], sr) });
+    });
+  }
+
+  const take = { files: files.map(f => ({ ...f, url: URL.createObjectURL(f.blob) })) };
+  takeCounter++;
+  const el = h('div', { class: 'take' },
+    h('div', { class: 'take-head' },
+      h('b', {}, 'Aufnahme ' + takeCounter),
+      h('span', { class: 'info' }, `${t.toLocaleTimeString('de-DE')} · ${fmtTime(len / sr)} · ${sr / 1000} kHz / 24 bit`),
+      clipped ? h('span', { class: 'warn' }, 'übersteuert') : null,
+      h('button', { class: 'x', onclick: () => {
+        take.files.forEach(f => URL.revokeObjectURL(f.url)); el.remove(); takes.splice(takes.indexOf(take), 1);
+      }}, 'Verwerfen')
+    ),
+    ...take.files.map(f => h('div', { class: 'file' },
+      h('span', { title: f.title }, f.title.length > 22 ? f.title.slice(0, 21) + '…' : f.title),
+      h('audio', { controls: true, src: f.url, preload: 'metadata' }),
+      h('a', { href: f.url, download: f.name }, 'WAV ↓')
+    ))
+  );
+  take.el = el; takes.push(take);
+  $('#takes').prepend(el);
+}
+
+/* ---------- Pegelanzeige & Timer ---------- */
+const tbuf = new Float32Array(1024);
+function meterLoop() {
+  const now = performance.now();
+  for (const s of inputs) {
+    let peak = 0;
+    if (s.analyser) {
+      s.analyser.getFloatTimeDomainData(tbuf);
+      for (let i = 0; i < tbuf.length; i++) { const a = Math.abs(tbuf[i]); if (a > peak) peak = a; }
+    }
+    s.level = Math.max(peak, s.level * 0.92);
+    const db = s.level > 1e-6 ? 20 * Math.log10(s.level) : -Infinity;
+    const frac = Math.max(0, Math.min(1, (db + 60) / 60));
+    s.ui.bar.style.width = (frac * 100) + '%';
+    s.ui.bar.style.setProperty('--mw', frac > 0 ? (100 / frac) + '%' : '100%');
+    if (peak >= 0.999) s.clipUntil = now + 1500;
+    s.ui.clip.classList.toggle('on', s.clipUntil > now);
+    s.ui.db.textContent = isFinite(db) ? db.toFixed(0) + ' dBFS' : '–∞';
+  }
+  $('#timer').textContent = fmtTime(recording ? recFrames / ctx.sampleRate : 0);
+  requestAnimationFrame(meterLoop);
+}
+
+/* ---------- Start ---------- */
+for (let i = 0; i < MAX_IN; i++) makeInput(i);
+{
+  const saved = store.get('outs', null);
+  (saved && saved.length ? saved : [{}, {}]).slice(0, MAX_OUT).forEach(cfg => makeOutput(cfg));
+}
+$('#btnAddOut').onclick = () => { if (outputs.length < MAX_OUT) { makeOutput(); saveOutputs(); } };
+$('#btnRec').onclick = () => recording ? stopRec() : startRec();
+$('#modeHint').textContent = SINK_CTX
+  ? 'Modus: eigener AudioContext je Ausgang (niedrige Latenz).'
+  : SINK_EL ? 'Modus: Ausgabe über Audio-Elemente (Safari/Firefox, etwas mehr Latenz).'
+  : 'Dieser Browser kann keine Ausgabegeräte wählen – nur Standard-Ausgabe.';
+
+if (!window.isSecureContext) $('#startHint').textContent = 'Hinweis: Mikrofonzugriff braucht HTTPS, localhost oder eine lokal geöffnete Datei.';
+
+$('#btnStart').onclick = async () => {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    $('#startHint').textContent = 'Kein Mikrofonzugriff möglich (Browser zu alt oder Seite nicht über HTTPS/localhost geöffnet).';
+    return;
+  }
+  $('#btnStart').disabled = true;
+  try {
+    ctx = new AudioContext({ latencyHint: 'interactive' });
+    const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
+    await ctx.audioWorklet.addModule(url);
+    recSink = ctx.createGain(); recSink.gain.value = 0; recSink.connect(ctx.destination);
+    if (SINK_CTX) { try { await ctx.setSinkId({ type: 'none' }); } catch {} }
+
+    const tmp = await navigator.mediaDevices.getUserMedia({ audio: true });
+    tmp.getTracks().forEach(t => t.stop());
+    await refreshDevices();
+
+    // Gespeicherte Auswahl übernehmen; beim allerersten Start E1 = erstes Mikro
+    inputs.forEach(s => {
+      if (s.deviceId === null) s.deviceId = (s.idx === 0 && devices.inputs[0]) ? devices.inputs[0].deviceId : '';
+      if (!devices.inputs.some(d => d.deviceId === s.deviceId)) s.deviceId = '';
+      fillInputSelect(s);
+    });
+    await queue(async () => { for (const s of inputs) await openInput(s); await rebuildGraph(); });
+    await ctx.resume();
+
+    $('#startCard').hidden = true; $('#app').hidden = false;
+    navigator.mediaDevices.addEventListener('devicechange', () => refreshDevices().catch(() => {}));
+    requestAnimationFrame(meterLoop);
+  } catch (e) {
+    $('#btnStart').disabled = false;
+    $('#startHint').textContent = 'Start fehlgeschlagen: ' + (e.message || e.name);
+  }
+};
+
+window.addEventListener('beforeunload', e => { if (takes.length || recording) { e.preventDefault(); e.returnValue = ''; } });
+</script>
+</body>
+</html>
