@@ -293,7 +293,7 @@
 
 <script>
 'use strict';
-const APP_VERSION = '2.6', APP_DATE = '30.11.2026';
+const APP_VERSION = '2.6.1', APP_DATE = '30.11.2026';
 const MAX_IN = 8, MAX_OUT = 8;
 
 /* ================= Helfer ================= */
@@ -686,7 +686,8 @@ async function openInput(s) {
       s.analyser = ctx.createAnalyser(); s.analyser.fftSize = 1024;
       s.gain.connect(s.analyser);
       s.det = { l: 0, r: 0, both: 0 };
-      s.hf = { n: 0, max: 0, verdict: '', logged: false };
+      s.hf = { n: 0, edges: 0, max: 0, verdict: '', logged: false };
+      s.sig = { t0: performance.now(), max: 0, done: false };
       if (s.nr === 'ki') await ensureRnn(ctx);
       applyChannel(s);
       const st = tr.getSettings ? tr.getSettings() : {};
@@ -968,12 +969,21 @@ function updateStatus() {
 
 /* ================= Geräte ================= */
 async function refreshDevices(logChanges = false) {
-  const before = new Set([...devices.inputs, ...devices.outputs].map(d => d.kind + '|' + d.label));
+  const real = l => l.filter(d => !isPseudo(d));
+  const before = new Set([...real(devices.inputs), ...real(devices.outputs)].map(d => d.kind + '|' + d.label));
+  const pseudoBefore = Object.fromEntries([...devices.inputs, ...devices.outputs].filter(isPseudo).map(d => [d.kind + '|' + d.deviceId, d.label]));
   const list = await navigator.mediaDevices.enumerateDevices();
   devices.inputs = list.filter(d => d.kind === 'audioinput');
   devices.outputs = list.filter(d => d.kind === 'audiooutput');
   if (logChanges) {
-    const after = new Set([...devices.inputs, ...devices.outputs].map(d => d.kind + '|' + d.label));
+    const after = new Set([...real(devices.inputs), ...real(devices.outputs)].map(d => d.kind + '|' + d.label));
+    for (const d of [...devices.inputs, ...devices.outputs].filter(isPseudo)) {
+      const was = pseudoBefore[d.kind + '|' + d.deviceId];
+      if (was !== undefined && was !== d.label) {
+        const strip = x => String(x).replace(/^[^-–]+[-–]\s*/, '');
+        log('info', `System-${d.deviceId === 'communications' ? 'Kommunikationsgerät' : 'Standardgerät'} (${d.kind === 'audioinput' ? 'Eingang' : 'Ausgang'}) gewechselt: ${strip(was)} → ${strip(d.label)}`);
+      }
+    }
     const nm = x => (x.startsWith('audioinput') ? 'Eingang ' : 'Ausgang ') + x.split('|')[1];
     for (const x of after) if (!before.has(x)) log('info', 'Gerät angeschlossen: ' + nm(x));
     for (const x of before) if (!after.has(x)) log('warn', 'Gerät entfernt: ' + nm(x));
@@ -1466,6 +1476,16 @@ function loop() {
     if (s.src) measureHF(s, now);
     s.ui.el.classList.toggle('gated', !!s.src && needsGate(s) && s.gateOpen === false);
     const peak = meter(s, s.analyser, now);
+    if (s.sig && !s.sig.done && s.stream) {
+      // 8 s nach dem Öffnen: kommt überhaupt Signal an? (Pegel vor dem Regler)
+      s.sig.max = Math.max(s.sig.max, peak / dbToLin(s.gainDb));
+      if (now - s.sig.t0 > 8000) {
+        s.sig.done = true;
+        const db = s.sig.max > 0 ? 20 * Math.log10(s.sig.max) : -Infinity;
+        if (db < -100) log('warn', `E${s.idx + 1} „${s.name}“ (${s.label}): seit 8 s kein Signal – das Gerät liefert nur digitale Stille`);
+        else log('info', `E${s.idx + 1} „${s.name}“ (${s.label}): Signal vorhanden, Spitze ${db.toFixed(0)} dBFS`);
+      }
+    }
     if (peak >= 0.999 && Date.now() - s.lastClipLog > 10000) { s.lastClipLog = Date.now(); log('warn', `Eingang E${s.idx + 1} „${s.name}“ übersteuert – Pegel oder Gerät-Gain senken`); }
   }
   for (const o of outputs) meter(o, o.analyser, now);
