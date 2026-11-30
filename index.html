@@ -173,6 +173,7 @@
         <div class="tools" style="margin-top:12px">
           <button id="btnAddOut">+ Ausgang</button>
           <button id="btnPreset">Stream-Preset anwenden</button>
+          <button id="btnMeeting">Meeting-Preset anwenden</button>
           <span class="meta" id="modeHint"></span>
         </div>
       </section>
@@ -293,7 +294,7 @@
 
 <script>
 'use strict';
-const APP_VERSION = '2.6.1', APP_DATE = '30.11.2026';
+const APP_VERSION = '2.7', APP_DATE = '30.11.2026';
 const MAX_IN = 8, MAX_OUT = 8;
 
 /* ================= Helfer ================= */
@@ -371,6 +372,34 @@ const NR = {
 };
 const NR_TXT = { off: 'Filter: aus', ki: 'Filter: KI', light: 'Filter: leicht', mid: 'Filter: mittel', strong: 'Filter: stark', sys: 'Filter: Browser' };
 let WURL = null;
+/* Systemton / Tab-Ton: Ton aus einem anderen Programm oder Browser-Tab über die Bildschirmfreigabe */
+const DISPLAY = '__display';
+const HAS_DISPLAY = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+function requestDisplayAudio() {
+  // Muss direkt aus einem Klick heraus aufgerufen werden (Browser-Vorgabe). Video ist Pflicht, wird aber minimal gehalten.
+  return navigator.mediaDevices.getDisplayMedia({
+    video: { frameRate: 1, width: { max: 640 }, height: { max: 360 } },
+    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: false },
+    systemAudio: 'include', selfBrowserSurface: 'exclude', surfaceSwitching: 'include', monitorTypeSurfaces: 'include'
+  });
+}
+function shareInto(s) {
+  if (!HAS_DISPLAY) { toast('Dieser Browser kann keinen Ton teilen – Chrome oder Edge verwenden'); return; }
+  if (recording && s.recK == null) { toast('Dieser Eingang ist nicht Teil der laufenden Aufnahme – erst nach der Aufnahme möglich'); return; }
+  const p = requestDisplayAudio();
+  s.deviceId = DISPLAY; s.devLabel = ''; saveInputs(); fillInputSelect(s);
+  queue(async () => {
+    try { s.pendingStream = await p; }
+    catch (e) { s.pendingStream = null; s.msg = ''; log('info', `E${s.idx + 1}: Freigabe abgebrochen (${e.name || e.message})`); updateInputMeta(s); return; }
+    await openInput(s);
+    if (recording) {
+      // laufende Aufnahme: neuen Ton auf denselben Aufnahme-Kanal legen, Ausgänge einzeln neu aufbauen
+      if (s.gain) s.gain.connect(recNode, 0, s.recK);
+      for (const o of outputs) if (o.on && o.routes[s.idx]) await rebuildOutput(o);
+      log('ok', `E${s.idx + 1} „${s.name}“: Ton-Freigabe während der Aufnahme wieder verbunden`);
+    } else await rebuildGraph();
+  });
+}
 /* KI-Rauschunterdrückung: Worklet-Modul pro Audio-Kontext einmal laden (1,9 MB, danach im Browser-Cache) */
 function ensureRnn(c) {
   if (!c.__rnn) c.__rnn = c.audioWorklet.addModule(new URL('rnnoise/rnnoise-worklet.js', location.href).href)
@@ -554,6 +583,7 @@ function makeInput(i, cfg = {}) {
     outputs.forEach(updateOutputUI); renderRecAssign(); log('info', `E${s.idx + 1} umbenannt in „${s.name}“`);
   }});
   const sel = h('select', { 'aria-label': 'Eingabegerät', onchange: () => {
+    if (sel.value === DISPLAY) { shareInto(s); return; }
     s.deviceId = sel.value; s.devLabel = devLabelOf(s.deviceId); saveInputs();
     queue(async () => { await openInput(s); await rebuildGraph(); });
   }});
@@ -652,8 +682,9 @@ function setChannelMode(s) {
 function fillInputSelect(s) {
   const sel = s.ui.sel, cur = s.deviceId;
   sel.replaceChildren(h('option', { value: '' }, '— aus —'),
+    HAS_DISPLAY ? h('option', { value: DISPLAY }, '🖥 Systemton / Tab-Ton (Freigabe) …') : null,
     ...devices.inputs.map((d, k) => h('option', { value: d.deviceId }, d.label || ('Mikrofon ' + (k + 1)))));
-  sel.value = devices.inputs.some(d => d.deviceId === cur) ? cur : '';
+  sel.value = (cur === DISPLAY && HAS_DISPLAY) || devices.inputs.some(d => d.deviceId === cur) ? cur : '';
   sel.disabled = recording;
 }
 
@@ -667,14 +698,38 @@ async function openInput(s) {
   const had = !!s.stream;
   closeInput(s);
   s.msg = '';
+  if (s.deviceId === DISPLAY && !s.pendingStream) {
+    // Freigabe lässt sich nur per Klick starten (z. B. nach dem Neuladen) → Knopf in der Infozeile
+    updateInputMeta(s); return;
+  }
   if (s.deviceId) {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: s.deviceId }, ...RAW, noiseSuppression: s.nr === 'sys' } });
-      const tr = stream.getAudioTracks()[0];
+      let stream, tr;
+      if (s.deviceId === DISPLAY) {
+        stream = s.pendingStream; s.pendingStream = null;
+        tr = stream.getAudioTracks()[0];
+        const vt = stream.getVideoTracks()[0];
+        if (!tr) {
+          stream.getTracks().forEach(t => t.stop());
+          throw new Error('Es wurde kein Ton geteilt. Im Freigabe-Fenster „Tab-Audio teilen“ bzw. „Systemaudio teilen“ einschalten.');
+        }
+        if (vt) { s.shareName = vt.label || ''; vt.addEventListener('ended', () => tr.stop()); }
+        s.label = 'Systemton/Tab-Ton' + (s.shareName ? ' – ' + s.shareName : '');
+        s.devLabel = '';
+        tr.addEventListener('ended', () => {
+          if (s.stream !== stream) return;
+          s.msg = 'Freigabe beendet' + (recording ? ' – die Spur nimmt bis zur neuen Freigabe Stille auf.' : '.') + ' ';
+          log('warn', `E${s.idx + 1} „${s.name}“: Ton-Freigabe beendet${recording ? ' (während der Aufnahme)' : ''}`);
+          queue(async () => { closeInput(s); if (!recording) await rebuildGraph(); updateInputMeta(s); });
+        });
+      } else {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: s.deviceId }, ...RAW, noiseSuppression: s.nr === 'sys' } });
+        tr = stream.getAudioTracks()[0];
+        s.label = tr.label || devLabelOf(s.deviceId);
+        if (s.label) s.devLabel = s.label;
+        tr.addEventListener('ended', () => { s.msg = 'Gerät wurde getrennt.'; updateInputMeta(s); log('error', `E${s.idx + 1} „${s.name}“: Gerät getrennt (${s.label})`); });
+      }
       s.stream = stream;
-      s.label = tr.label || devLabelOf(s.deviceId);
-      if (s.label) s.devLabel = s.label;
-      tr.addEventListener('ended', () => { s.msg = 'Gerät wurde getrennt.'; updateInputMeta(s); log('error', `E${s.idx + 1} „${s.name}“: Gerät getrennt (${s.label})`); });
       tr.addEventListener('mute', () => { s.msg = 'Vom System stummgeschaltet – evtl. erlaubt der Browser nur ein Mikro gleichzeitig.'; updateInputMeta(s); log('warn', `E${s.idx + 1} „${s.name}“ stummgeschaltet (${s.label})`); });
       tr.addEventListener('unmute', () => { s.msg = ''; updateInputMeta(s); log('info', `E${s.idx + 1} wieder aktiv`); });
       s.src = ctx.createMediaStreamSource(stream);
@@ -705,7 +760,9 @@ function updateInputMeta(s) {
   const m = s.ui.meta;
   s.ui.el.classList.toggle('off', !s.stream);
   m.replaceChildren();
-  if (s.msg) { m.append(h('span', { class: s.msg.startsWith('Fehler') ? 'err' : 'warn' }, s.msg)); return; }
+  const shareBtn = () => h('button', { class: 'sm primary', style: 'margin-left:8px', onclick: () => { s.msg = ''; shareInto(s); } }, 'Ton freigeben …');
+  if (s.msg) { m.append(h('span', { class: s.msg.startsWith('Fehler') ? 'err' : 'warn' }, s.msg)); if (s.deviceId === DISPLAY) m.append(shareBtn()); return; }
+  if (!s.stream && s.deviceId === DISPLAY) { m.append('Systemton/Tab-Ton: Die Freigabe muss nach jedem Neuladen neu gestartet werden.', shareBtn()); return; }
   if (!s.stream) { m.textContent = 'inaktiv'; return; }
   const tr = s.stream.getAudioTracks()[0];
   const st = tr && tr.getSettings ? tr.getSettings() : {};
@@ -714,6 +771,7 @@ function updateInputMeta(s) {
   if (s.curMode) parts.push(MODE_TXT[s.curMode] + (s.ch === 'auto' ? (s.eff ? ' (automatisch erkannt)' : ' (Auto, prüft Signal …)') : ''));
   if (st.latency) parts.push('Eingangslatenz ≈ ' + Math.round(st.latency * 1000) + ' ms');
   if (NR[s.nr]) parts.push('Filter ' + NR[s.nr].txt + (NR[s.nr].ai ? ' – entfernt Störgeräusche auch beim Sprechen, +10 ms' : NR[s.nr].margin != null ? ` (Hochpass ${NR[s.nr].hp} Hz, Pausen −${-NR[s.nr].range} dB)` : ` (Hochpass ${NR[s.nr].hp} Hz)`));
+  if (s.deviceId === DISPLAY) parts.push('geteilter Ton – keinem Ausgang zuweisen, sonst hörst du ihn doppelt');
   if (OWN.test(s.label)) parts.push(`fester Eingang – in anderen Programmen „${s.label}“ als Lautsprecher/Ausgabe wählen`);
   else if (VIRT.test(s.label)) parts.push('virtuelles Kabel');
   const hf = s.hf;
@@ -840,6 +898,7 @@ function routeWarnings(o) {
   const w = [], ol = outLabel(o);
   inputs.forEach((s, k) => {
     if (!s.stream || !o.routes[k]) return;
+    if (s.deviceId === DISPLAY) w.push(`E${k + 1} „${s.name}“ ist geteilter System-/Tab-Ton – über diesen Ausgang doppelt hörbar bzw. Echo`);
     if (VIRT.test(s.label) && sameDev(s.label, ol)) w.push(`Schleife: E${k + 1} kommt vom selben virtuellen Kabel, auf das dieser Ausgang schreibt`);
     else if (VIRT.test(s.label) && VIRT.test(ol)) w.push(`E${k + 1} „${s.name}“ (Stream-Ton) geht zurück in ein virtuelles Kabel – die Gegenseite hört sich selbst`);
   });
@@ -953,7 +1012,8 @@ async function rebuildGraph() {
     channelCount: 1, channelCountMode: 'explicit', channelInterpretation: 'speakers'
   });
   recNode.port.onmessage = onRecMessage;
-  active.forEach((s, k) => s.gain.connect(recNode, 0, k));
+  inputs.forEach(s => { s.recK = null; });
+  active.forEach((s, k) => { s.gain.connect(recNode, 0, k); s.recK = k; });
   recNode.connect(recSink);
   for (const o of outputs) await buildOutput(o);
   updateStatus();
@@ -1066,6 +1126,41 @@ function applyStreamPreset() {
   toast('Stream-Preset angewendet – Ausgänge bei Bedarf einschalten');
 }
 
+/* ================= Meeting-Preset =================
+   E1 = eigenes Mikro, E2 = Meeting-Ton. Am Mac mit eigenem Kabel („… Chat“) über das Kabel,
+   sonst über die Ton-Freigabe (Systemton/Tab-Ton). Aufnahme: Mix + getrennte Spuren „Ich“ / „Meeting“. */
+function applyMeetingPreset() {
+  if (recording) { toast('Während der Aufnahme nicht möglich'); return; }
+  while (inputs.length < 2) addInput();
+  const [e1, e2] = inputs;
+  const setName = (o, n) => { o.name = n; o.ui.name.value = n; };
+  setName(e1, 'Ich'); setName(e2, 'Meeting');
+  const chatCable = devices.inputs.find(d => !isPseudo(d) && OWN.test(d.label) && /chat/i.test(d.label));
+  const viaCable = !!chatCable;
+  // Routing: niemand hört sich selbst; Meeting-Ton nur bei Kabel-Weg im Kopfhörer (A1), sonst kommt er ja schon aus dem Meeting-Programm
+  outputs.forEach((o, k) => {
+    o.routes[0] = false;
+    o.routes[1] = viaCable && k === 0;
+    for (let i = 2; i < MAX_IN; i++) o.routes[i] = false;
+  });
+  REC.wantMix = true; REC.wantSplit = true;
+  for (let i = 0; i < MAX_IN; i++) { REC.mix[i] = i < 2; REC.split[i] = i < 2; }
+  saveInputs(); saveOutputs(); saveRec(); renderRecAssign();
+  outputs.forEach(o => { renderChips(o); updateOutputUI(o); });
+  if (viaCable) {
+    e2.deviceId = chatCable.deviceId; e2.devLabel = chatCable.label; saveInputs(); fillInputSelect(e2);
+    if (!outputs[0].on) { outputs[0].on = true; }
+    queue(async () => { await openInput(e2); await rebuildGraph(); });
+    log('info', `Meeting-Preset: E1 „Ich“ + E2 „Meeting“ über ${chatCable.label}; Meeting-Programm-Lautsprecher auf „${chatCable.label}“ stellen`);
+    toast(`Im Meeting-Programm „${chatCable.label}“ als Lautsprecher wählen`);
+  } else {
+    log('info', 'Meeting-Preset: E1 „Ich“ + E2 „Meeting“ über Ton-Freigabe');
+    shareInto(e2);   // öffnet direkt das Freigabe-Fenster (Klick des Nutzers ist noch aktiv)
+    toast('Meeting-Tab oder Bildschirm wählen und „Audio teilen“ einschalten');
+  }
+  updateRecHint();
+}
+
 /* ================= IndexedDB ================= */
 const idbReq = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 const idbDone = t => new Promise((res, rej) => { t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('Transaktion abgebrochen')); });
@@ -1176,7 +1271,7 @@ async function startRec() {
   $('#btnRec').classList.add('active'); $('#btnRec .lbl').textContent = 'Stopp';
   $('#optMix').disabled = $('#optSplit').disabled = $('#optBits').disabled = true;
   inputs.forEach(s => s.ui.del.disabled = true); $('#btnAddIn').disabled = true;
-  $('#btnPreset').disabled = true;
+  $('#btnPreset').disabled = true; $('#btnMeeting').disabled = true;
   if (navigator.locks && navigator.locks.request) navigator.locks.request('tonrec-rec-' + id, () => new Promise(res => { rec.unlock = res; })).catch(() => {});
   hbTimer = setInterval(() => store.set('hb', { id, t: Date.now() }), 2000);
   store.set('hb', { id, t: Date.now() });
@@ -1262,7 +1357,7 @@ async function finishRec() {
   const b = $('#btnRec'); b.disabled = false; b.classList.remove('active'); $('#btnRec .lbl').textContent = 'Aufnahme';
   $('#optMix').disabled = $('#optSplit').disabled = $('#optBits').disabled = false;
   inputs.forEach(s => s.ui.del.disabled = false); renumberInputs();
-  $('#btnPreset').disabled = false;
+  $('#btnPreset').disabled = false; $('#btnMeeting').disabled = false;
   const m = r.meta;
   log('ok', `Aufnahme beendet · ${fmtDur(m.frames / m.sr)} · ${m.tracks.length} Spur(en)${r.ramOnly ? ' · teilweise nur im Arbeitsspeicher' : ' · vollständig im Browser gesichert'}`);
   $('#saved').textContent = 'gespeichert – siehe „Aufnahmen“';
@@ -1647,6 +1742,7 @@ $('#btnAddIn').onclick = addInput;
 }
 $('#btnAddOut').onclick = () => { if (outputs.length < MAX_OUT) { makeOutput(); saveOutputs(); } };
 $('#btnPreset').onclick = applyStreamPreset;
+$('#btnMeeting').onclick = applyMeetingPreset;
 $('#btnRec').onclick = () => recording ? stopRec() : startRec();
 $('#optMix').addEventListener('change', e => { REC.wantMix = e.target.checked; saveRec(); renderRecAssign(); updateRecHint(); });
 $('#optSplit').addEventListener('change', e => { REC.wantSplit = e.target.checked; saveRec(); renderRecAssign(); updateRecHint(); });
@@ -1721,7 +1817,7 @@ $('#btnStart').onclick = async () => {
 
     inputs.forEach(s => {
       if (s.deviceId === null) s.deviceId = (s.idx === 0 && devices.inputs[0]) ? devices.inputs[0].deviceId : '';
-      if (!devices.inputs.some(d => d.deviceId === s.deviceId)) {
+      if (s.deviceId !== DISPLAY && !devices.inputs.some(d => d.deviceId === s.deviceId)) {
         const d = s.devLabel && devices.inputs.find(d => d.label === s.devLabel && !isPseudo(d));
         if (d) { s.deviceId = d.deviceId; log('info', `E${s.idx + 1} „${s.name}“: ${s.devLabel} über den Namen wiedergefunden`); }
         else s.deviceId = '';
