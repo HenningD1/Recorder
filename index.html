@@ -252,6 +252,10 @@
     <section class="card">
       <h2>Audio</h2>
       <label class="chk" style="margin-top:0"><input type="checkbox" id="setLimiter"> Limiter auf allen Ausgängen (begrenzt bei −1 dBFS)</label>
+      <label class="chk"><input type="checkbox" id="setAutoCables"> Virtuelle Kabel automatisch als feste Eingänge anlegen (wie die Kanäle bei RØDE Connect)</label>
+      <label class="row2">Namen, die mit diesen Wörtern beginnen <input type="text" id="setOwnNames" style="max-width:22rem" placeholder="Kabel, Recorder"></label>
+      <p class="hint" style="margin-top:4px">Mehrere Wörter mit Komma trennen. Beispiele: „Kabel, Recorder“ (eigene Mac-Kabel), „CABLE“ (VB-Cable unter Windows), „RØDE Connect“.</p>
+      <div class="tools" style="margin-top:8px"><button class="sm" id="btnCablesAgain">Entfernte feste Eingänge wiederherstellen</button></div>
       <label class="row2">Latenz-Modus
         <select id="setLatency"><option value="interactive">Niedrig – für Monitoring</option><option value="balanced">Ausgewogen</option><option value="playback">Stabil – größere Puffer</option></select>
       </label>
@@ -289,7 +293,7 @@
 
 <script>
 'use strict';
-const APP_VERSION = '2.5.1', APP_DATE = '29.11.2026';
+const APP_VERSION = '2.6', APP_DATE = '30.11.2026';
 const MAX_IN = 8, MAX_OUT = 8;
 
 /* ================= Helfer ================= */
@@ -378,7 +382,14 @@ const killNode = n => { try { if (n.__rnn) n.port.postMessage('free'); n.disconn
 const SINK_CTX = typeof AudioContext !== 'undefined' && 'setSinkId' in AudioContext.prototype;
 const SINK_EL = typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype;
 const MODE = SINK_CTX ? 'eigener AudioContext je Ausgang (niedrige Latenz)' : SINK_EL ? 'Audio-Elemente mit setSinkId (Safari/Firefox, etwas mehr Latenz)' : 'nur Standard-Ausgabe (Browser kann keine Ausgabegeräte wählen)';
-const VIRT = /blackhole|vb-?cable|vb-audio|loopback|soundflower|virtual|aggregat|ladiocast|zoomaudio|teams audio|r[øo]de ?connect|r[øo]decaster|\bkabel\b/i;
+const VIRT = /blackhole|vb-?cable|vb-audio|loopback|soundflower|virtual|aggregat|ladiocast|zoomaudio|teams audio|r[øo]de ?connect|r[øo]decaster|\bkabel\b|\brecorder\b/i;
+/* Feste Eingänge: Geräte, deren Name mit einem dieser Wörter beginnt (einstellbar, z. B. „CABLE“ unter Windows) */
+let OWN = /^(kabel|recorder)\b/i;
+function setOwnNames(txt) {
+  const parts = String(txt || '').split(',').map(t => t.trim()).filter(Boolean).map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  OWN = parts.length ? new RegExp('^(' + parts.join('|') + ')(?![a-z0-9])', 'i') : /^$a/;
+}
+const isPseudo = d => d.deviceId === 'default' || d.deviceId === 'communications';
 const baseName = s => (s || '').toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9äöü]+/g, '');
 const sameDev = (a, b) => { const x = baseName(a), y = baseName(b); return x.length > 3 && y.length > 3 && (x === y || x.includes(y) || y.includes(x)); };
 
@@ -386,8 +397,12 @@ const sameDev = (a, b) => { const x = baseName(a), y = baseName(b); return x.len
 const SET = {
   autoUpd: store.get('set.autoUpd', true),
   limiter: store.get('set.limiter', true),
-  latency: store.get('set.latency', 'interactive')
+  latency: store.get('set.latency', 'interactive'),
+  autoCables: store.get('set.autoCables', true),
+  ownNames: store.get('set.ownNames', 'Kabel, Recorder')
 };
+
+setOwnNames(SET.ownNames);
 
 /* ================= Ablaufprotokoll ================= */
 const LOGKEY = 'tonrec.log';
@@ -521,12 +536,13 @@ function meterUI() {
 const CH_TXT = { auto: 'Kanal: Auto', left: 'Nur links', right: 'Nur rechts', mix: 'Mono-Mix (L+R)', stereo: 'Stereo' };
 const MODE_TXT = { left: 'linker Kanal → mono auf beide Seiten', right: 'rechter Kanal → mono auf beide Seiten', mix: 'L+R gemischt → mono', stereo: 'stereo' };
 
-function saveInputs() { store.set('ins', inputs.map(s => ({ name: s.name, deviceId: s.deviceId, gainDb: s.gainDb, ch: s.ch, nr: s.nr }))); }
+function saveInputs() { store.set('ins', inputs.map(s => ({ name: s.name, deviceId: s.deviceId, devLabel: s.devLabel, fixed: s.fixed, gainDb: s.gainDb, ch: s.ch, nr: s.nr }))); }
 
 function makeInput(i, cfg = {}) {
   const s = {
     idx: i, key: 'e' + (i + 1), name: cfg.name || ('Mikro ' + (i + 1)),
-    deviceId: cfg.deviceId === undefined ? null : cfg.deviceId, gainDb: cfg.gainDb ?? 0, ch: cfg.ch || 'auto',
+    deviceId: cfg.deviceId === undefined ? null : cfg.deviceId, devLabel: cfg.devLabel || '', fixed: !!cfg.fixed,
+    gainDb: cfg.gainDb ?? 0, ch: cfg.ch || 'auto',
     nr: (cfg.nr === 'sys' && !HAS_NS) ? 'off' : (cfg.nr || 'off'), gateOpen: true, leveling: false,
     eff: '', curMode: '', det: { l: 0, r: 0, both: 0 }, hf: { n: 0, edges: 0, max: 0, verdict: '', logged: false },
     stream: null, src: null, split: null, aL: null, aR: null, shapeLinks: [], gain: null, analyser: null,
@@ -538,7 +554,7 @@ function makeInput(i, cfg = {}) {
     outputs.forEach(updateOutputUI); renderRecAssign(); log('info', `E${s.idx + 1} umbenannt in „${s.name}“`);
   }});
   const sel = h('select', { 'aria-label': 'Eingabegerät', onchange: () => {
-    s.deviceId = sel.value; saveInputs();
+    s.deviceId = sel.value; s.devLabel = devLabelOf(s.deviceId); saveInputs();
     queue(async () => { await openInput(s); await rebuildGraph(); });
   }});
   const chSel = h('select', { 'aria-label': 'Kanal', title: 'Welcher Kanal des Geräts genutzt wird', onchange: () => {
@@ -656,7 +672,8 @@ async function openInput(s) {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: s.deviceId }, ...RAW, noiseSuppression: s.nr === 'sys' } });
       const tr = stream.getAudioTracks()[0];
       s.stream = stream;
-      s.label = tr.label || (devices.inputs.find(d => d.deviceId === s.deviceId) || {}).label || '';
+      s.label = tr.label || devLabelOf(s.deviceId);
+      if (s.label) s.devLabel = s.label;
       tr.addEventListener('ended', () => { s.msg = 'Gerät wurde getrennt.'; updateInputMeta(s); log('error', `E${s.idx + 1} „${s.name}“: Gerät getrennt (${s.label})`); });
       tr.addEventListener('mute', () => { s.msg = 'Vom System stummgeschaltet – evtl. erlaubt der Browser nur ein Mikro gleichzeitig.'; updateInputMeta(s); log('warn', `E${s.idx + 1} „${s.name}“ stummgeschaltet (${s.label})`); });
       tr.addEventListener('unmute', () => { s.msg = ''; updateInputMeta(s); log('info', `E${s.idx + 1} wieder aktiv`); });
@@ -696,7 +713,8 @@ function updateInputMeta(s) {
   if (s.curMode) parts.push(MODE_TXT[s.curMode] + (s.ch === 'auto' ? (s.eff ? ' (automatisch erkannt)' : ' (Auto, prüft Signal …)') : ''));
   if (st.latency) parts.push('Eingangslatenz ≈ ' + Math.round(st.latency * 1000) + ' ms');
   if (NR[s.nr]) parts.push('Filter ' + NR[s.nr].txt + (NR[s.nr].ai ? ' – entfernt Störgeräusche auch beim Sprechen, +10 ms' : NR[s.nr].margin != null ? ` (Hochpass ${NR[s.nr].hp} Hz, Pausen −${-NR[s.nr].range} dB)` : ` (Hochpass ${NR[s.nr].hp} Hz)`));
-  if (VIRT.test(s.label)) parts.push('virtuelles Kabel');
+  if (OWN.test(s.label)) parts.push(`fester Eingang – in anderen Programmen „${s.label}“ als Lautsprecher/Ausgabe wählen`);
+  else if (VIRT.test(s.label)) parts.push('virtuelles Kabel');
   const hf = s.hf;
   if (hf.verdict === 'ok') parts.push('volle Bandbreite ✓');
   else if (!hf.verdict) parts.push('Klangqualität wird gemessen …');
@@ -960,8 +978,49 @@ async function refreshDevices(logChanges = false) {
     for (const x of after) if (!before.has(x)) log('info', 'Gerät angeschlossen: ' + nm(x));
     for (const x of before) if (!after.has(x)) log('warn', 'Gerät entfernt: ' + nm(x));
   }
+  // Geräte-ID kann sich ändern (z. B. nach Neuinstallation eines Kabels) → über den Namen wiederfinden
+  const reopen = [];
+  for (const s of inputs) {
+    if (s.deviceId && !devices.inputs.some(d => d.deviceId === s.deviceId) && s.devLabel) {
+      const d = devices.inputs.find(d => d.label === s.devLabel && !isPseudo(d));
+      if (d) { s.deviceId = d.deviceId; reopen.push(s); log('info', `E${s.idx + 1} „${s.name}“: ${s.devLabel} über den Namen wiedergefunden`); }
+    }
+  }
   inputs.forEach(fillInputSelect);
   outputs.forEach(o => { fillOutputSelect(o); updateOutputUI(o); });
+  if (reopen.length) { saveInputs(); if (ctx && ctx.state !== 'closed' && recNode) queue(async () => { for (const s of reopen) await openInput(s); await rebuildGraph(); }); }
+  if (logChanges && recNode) ensureFixedInputs();
+}
+const devLabelOf = id => (devices.inputs.find(d => d.deviceId === id) || {}).label || '';
+
+/* Feste Eingänge: Jedes eigene Kabel („Kabel …“/„Recorder …“) bekommt automatisch einen eigenen Eingang –
+   wie die festen Kanäle „System“, „Chat“, „Musik“ bei RØDE Connect. */
+function ensureFixedInputs() {
+  if (!SET.autoCables || recording) return [];
+  const dismissed = store.get('dismissedCables', []);
+  const added = [];
+  for (const d of devices.inputs) {
+    if (isPseudo(d) || !OWN.test(d.label) || dismissed.includes(d.label)) continue;
+    if (inputs.some(s => s.deviceId === d.deviceId || (s.devLabel && s.devLabel === d.label))) continue;
+    if (inputs.length >= MAX_IN) { log('warn', `Kein Platz für festen Eingang „${d.label}“ (max. ${MAX_IN} Eingänge)`); break; }
+    // „Kabel Musik“ → „Musik“; sonst den Gerätenamen ohne Klammerzusatz („CABLE-A Output (VB-Audio …)“ → „CABLE-A Output“)
+    const rest = d.label.slice((d.label.match(OWN) || [''])[0].length);
+    const short = ((/^\s/.test(rest) ? rest : d.label).replace(/\s*\(.*\)\s*$/, '').trim()) || d.label;
+    const s = makeInput(inputs.length, { deviceId: d.deviceId, devLabel: d.label, fixed: true, name: short });
+    fillInputSelect(s); updateInputMeta(s);
+    // Standard-Routing: im Kopfhörer (A1) hörbar, in der Aufnahme als Mix und eigene Spur
+    outputs.forEach((o, k) => { o.routes[s.idx] = k === 0; o.sendDb[s.idx] = 0; });
+    REC.mix[s.idx] = true; REC.split[s.idx] = true; REC.mixDb[s.idx] = 0; REC.splitDb[s.idx] = 0;
+    added.push(s);
+    log('ok', `Fester Eingang E${s.idx + 1} „${short}“ für ${d.label} angelegt`);
+  }
+  if (added.length) {
+    renumberInputs(); saveInputs(); saveOutputs(); saveRec();
+    outputs.forEach(o => { renderChips(o); updateOutputUI(o); }); renderRecAssign();
+    if (recNode) queue(async () => { for (const s of added) await openInput(s); await rebuildGraph(); });
+    toast(`${added.length} feste(r) Eingang/Eingänge für deine Kabel angelegt`);
+  }
+  return added;
 }
 
 /* ================= Stream-Preset ================= */
@@ -1439,6 +1498,7 @@ function removeInput(s) {
   if (inputs.length <= 1) return;
   const j = inputs.indexOf(s); if (j < 0) return;
   log('info', `Eingang E${j + 1} „${s.name}“ entfernt`);
+  if (s.fixed && s.devLabel) { const d = store.get('dismissedCables', []); if (!d.includes(s.devLabel)) { d.push(s.devLabel); store.set('dismissedCables', d); } }
   inputs.splice(j, 1);
   s.ui.el.remove();
   // Zuweisungen der Ausgänge mitverschieben, damit jeder Ausgang dieselben Quellen behält
@@ -1498,6 +1558,8 @@ function renderSettings() {
   $('#verInfo').textContent = `Geladen: v${APP_VERSION} vom ${APP_DATE} · Adresse: ${location.href.split('?')[0]}`;
   $('#setAutoUpd').checked = SET.autoUpd;
   $('#setLimiter').checked = SET.limiter;
+  $('#setAutoCables').checked = SET.autoCables;
+  $('#setOwnNames').value = SET.ownNames;
   $('#setLatency').value = SET.latency;
   const box = $('#devList');
   if (!ctx) { box.innerHTML = '<p class="meta" style="margin:0">Erst im Reiter „Recorder“ das Audio starten, dann erscheinen hier alle Geräte.</p>'; return; }
@@ -1518,6 +1580,9 @@ $('#setLimiter').onchange = e => {
   outputs.forEach(o => { if (o.limiter) o.limiter.ratio.value = SET.limiter ? 20 : 1; });
   log('info', 'Limiter ' + (SET.limiter ? 'an' : 'aus'));
 };
+$('#setAutoCables').onchange = e => { SET.autoCables = e.target.checked; store.set('set.autoCables', SET.autoCables); log('info', 'Feste Eingänge für eigene Kabel ' + (SET.autoCables ? 'an' : 'aus')); if (SET.autoCables && ctx) ensureFixedInputs(); };
+$('#setOwnNames').onchange = e => { SET.ownNames = e.target.value; store.set('set.ownNames', SET.ownNames); setOwnNames(SET.ownNames); log('info', 'Feste Eingänge für Geräte mit: ' + (SET.ownNames || '–')); if (ctx) { ensureFixedInputs(); inputs.forEach(updateInputMeta); } };
+$('#btnCablesAgain').onclick = () => { store.del('dismissedCables'); if (ctx) { const a = ensureFixedInputs(); if (!a.length) toast('Alle eigenen Kabel sind bereits als Eingang vorhanden'); } else toast('Wird beim nächsten Audio-Start angelegt'); };
 $('#setLatency').onchange = e => { SET.latency = e.target.value; store.set('set.latency', SET.latency); log('info', 'Latenz-Modus: ' + SET.latency + ' (ab nächstem Start)'); toast('Gilt nach dem Neuladen der Seite'); };
 $('#resetTools').append(
   confirmBtn('Einstellungen zurücksetzen', () => {
@@ -1636,9 +1701,15 @@ $('#btnStart').onclick = async () => {
 
     inputs.forEach(s => {
       if (s.deviceId === null) s.deviceId = (s.idx === 0 && devices.inputs[0]) ? devices.inputs[0].deviceId : '';
-      if (!devices.inputs.some(d => d.deviceId === s.deviceId)) s.deviceId = '';
+      if (!devices.inputs.some(d => d.deviceId === s.deviceId)) {
+        const d = s.devLabel && devices.inputs.find(d => d.label === s.devLabel && !isPseudo(d));
+        if (d) { s.deviceId = d.deviceId; log('info', `E${s.idx + 1} „${s.name}“: ${s.devLabel} über den Namen wiedergefunden`); }
+        else s.deviceId = '';
+      }
+      if (s.deviceId && !s.devLabel) s.devLabel = devLabelOf(s.deviceId);
       fillInputSelect(s);
     });
+    ensureFixedInputs();
     saveInputs();
     await queue(async () => { for (const s of inputs) await openInput(s); await rebuildGraph(); });
     await ctx.resume();
