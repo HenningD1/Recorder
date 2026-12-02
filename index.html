@@ -4,7 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ton-Recorder</title>
-<link rel="icon" href="data:,">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="theme-color" content="#1b1d22">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Recorder">
 <style>
   :root{
     --bg:#f3f4f6; --card:#fff; --fg:#1b1d22; --muted:#646b78; --line:#e1e4ea; --plane:#eef0f4;
@@ -224,6 +230,14 @@
   <!-- ============ Einstellungen ============ -->
   <div class="view" id="vSettings" hidden>
     <section class="card">
+      <h2>Als App installieren</h2>
+      <p class="meta" id="appState" style="margin:0"></p>
+      <div class="tools" style="margin-top:12px"><button class="primary" id="btnInstall" hidden>Recorder als App installieren</button></div>
+      <div id="installHelp" class="hint"></div>
+      <p class="hint">Die installierte App ist dieselbe Seite in einem eigenen Fenster mit eigenem Symbol im Dock bzw. in der Taskleiste. Mikrofon, Ausgänge, Ton-Freigabe, KI-Filter und Downloads funktionieren wie im Browser. Updates kommen automatisch bzw. über „Nach neuer Version suchen“. Nach dem ersten Öffnen startet die App auch ohne Internet.</p>
+    </section>
+
+    <section class="card">
       <h2>Version &amp; Aktualisierung</h2>
       <p class="meta" id="verInfo" style="margin:0"></p>
       <div class="tools" style="margin-top:12px">
@@ -294,7 +308,7 @@
 
 <script>
 'use strict';
-const APP_VERSION = '2.7', APP_DATE = '30.11.2026';
+const APP_VERSION = '2.8', APP_DATE = '03.12.2026';
 const MAX_IN = 8, MAX_OUT = 8;
 
 /* ================= Helfer ================= */
@@ -1452,6 +1466,7 @@ async function renderStatus() {
   const act = inputs.filter(s => s.stream), on = outputs.filter(o => o.on);
   const rows = [
     ['App-Version', `v${APP_VERSION} vom ${APP_DATE}`],
+    ['Läuft als', IS_APP() ? yes('installierte App') : esc('Browser-Tab') + esc(' · Offline-Speicher: ' + swState)],
     ['Ausgabe-Modus', esc(MODE)],
     ['Audio-System', ctx ? `${ctx.state === 'running' ? yes('läuft') : no(ctx.state)} · ${ctx.sampleRate / 1000} kHz · Basislatenz ${Math.round((ctx.baseLatency || 0) * 1000)} ms` : esc('nicht gestartet')],
     ['Eingänge', act.length ? act.map(s => esc(`E${s.idx + 1} „${s.name}“: ${s.label}`)).join('<br>') : esc('keine aktiv')],
@@ -1669,7 +1684,39 @@ async function loadUpdate() {
   location.reload();
 }
 
+/* ================= Installierbare App (PWA) ================= */
+let installEvt = null, swState = 'nicht aktiv';
+const IS_APP = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+const IS_SAFARI = /^((?!chrome|android|crios|fxios|edg).)*safari/i.test(navigator.userAgent);
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (curTab === 'settings') renderSettings(); });
+window.addEventListener('appinstalled', () => { installEvt = null; log('ok', 'Recorder als App installiert'); toast('Als App installiert – ab jetzt über das App-Symbol starten'); if (curTab === 'settings') renderSettings(); });
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+  navigator.serviceWorker.register('sw.js')
+    .then(reg => { swState = 'aktiv'; reg.addEventListener('updatefound', () => log('info', 'Neue App-Version wird für den Offline-Start gespeichert')); })
+    .catch(e => { swState = 'Fehler'; log('warn', 'Offline-Speicher (Service Worker) nicht verfügbar: ' + (e.message || e)); });
+}
+function renderInstall() {
+  const st = $('#appState'), btn = $('#btnInstall'), help = $('#installHelp');
+  help.replaceChildren();
+  if (IS_APP()) { st.textContent = '✓ Der Recorder läuft gerade als installierte App.'; btn.hidden = true; return; }
+  if (location.protocol === 'file:') { st.textContent = 'Lokal geöffnete Datei – installieren geht nur über die GitHub-Pages-Adresse.'; btn.hidden = true; return; }
+  st.textContent = 'Der Recorder läuft im Browser-Tab.';
+  btn.hidden = !installEvt;
+  if (installEvt) return;
+  const li = t => h('li', {}, t);
+  if (IS_SAFARI) help.append(h('b', {}, 'Safari (Mac): '), 'Menü „Ablage“ → „Zum Dock hinzufügen …“ → „Hinzufügen“. ',
+    h('br'), 'Hinweis: Eine Safari-Web-App hat einen eigenen Speicher – Aufnahmen und Einstellungen aus dem Safari-Tab erscheinen dort nicht. Vorher herunterladen.');
+  else help.append(h('b', {}, 'Chrome / Edge: '), 'Rechts in der Adresszeile auf das Installieren-Symbol (Bildschirm mit Pfeil) klicken, oder Menü ⋮ → „Streamen, speichern und teilen“ → „Seite als App installieren …“ (Edge: „Apps“ → „Diese Website als App installieren“). Aufnahmen und Einstellungen bleiben dabei erhalten.');
+}
+$('#btnInstall').onclick = async () => {
+  if (!installEvt) return;
+  installEvt.prompt();
+  try { const r = await installEvt.userChoice; log('info', 'Installation: ' + (r.outcome === 'accepted' ? 'bestätigt' : 'abgebrochen')); } catch {}
+  installEvt = null; renderSettings();
+};
+
 function renderSettings() {
+  renderInstall();
   $('#verInfo').textContent = `Geladen: v${APP_VERSION} vom ${APP_DATE} · Adresse: ${location.href.split('?')[0]}`;
   $('#setAutoUpd').checked = SET.autoUpd;
   $('#setLimiter').checked = SET.limiter;
@@ -1760,7 +1807,7 @@ $('#logDl').addEventListener('click', () => {
 $('#logClr').replaceWith(confirmBtn('Leeren', () => { LOG = []; try { localStorage.removeItem(LOGKEY); } catch {} log('info', 'Ablaufprotokoll geleert'); renderLog(); }));
 if (!window.isSecureContext) $('#startHint').textContent = 'Hinweis: Mikrofonzugriff braucht HTTPS, localhost oder eine lokal geöffnete Datei.';
 
-log('info', `App geladen · v${APP_VERSION} (${APP_DATE}) · Modus: ${MODE}`);
+log('info', `App geladen · v${APP_VERSION} (${APP_DATE}) · Modus: ${MODE}${IS_APP() ? ' · als installierte App' : ''}`);
 
 /* Browser-Speicher öffnen und abgestürzte Aufnahmen wiederherstellen */
 (async () => {
